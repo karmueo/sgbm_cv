@@ -1,0 +1,43 @@
+{
+  "C_Cpp.intelliSenseEngine": "disabled",
+  "clangd.path": "/usr/bin/clangd",
+  "clangd.arguments": [
+    "--compile-commands-dir=${workspaceFolder}/build",
+    "--background-index",
+    "--clang-tidy",
+    "--header-insertion=iwyu",
+    "--completion-style=detailed",
+    "--function-arg-placeholders=true"
+  ],
+  "cmake.buildBeforeRun": true,
+  "cmake.setBuildTargetSameAsLaunchTarget": true,
+  "cmake.debugConfig": {
+    "console": "integratedTerminal",
+    "cwd": "${workspaceFolder}",
+    "args": [
+      "--input",
+      "Examples/stereo",
+      "--camchain",
+      "stereo-camchain2.yaml",
+      "--output",
+      "build/depth_3way_32",
+      "--mode",
+      "3way",
+      "--num-disparities",
+      "32",
+      "--block-size",
+      "3",
+      "--scale",
+      "0.25",
+      "--save-rectified-pairs",
+      "--uniqueness-ratio",
+      "5",
+      "--speckle-window-size",
+      "0",
+      "--speckle-range",
+      "8",
+      "--disp12-max-diff",
+      "3"
+    ]
+  }
+}

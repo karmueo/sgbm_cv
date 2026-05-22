@@ -1,0 +1,189 @@
+# StereoSGBM MODE_3WAY 双目视差应用
+
+这是一个基于 OpenCV `StereoSGBM` 的 C++ 双目视差图生成程序。默认使用 `MODE_SGBM_3WAY`，支持传入双目图片文件夹，按 `left_<index>` / `right_<index>` 文件名配对，批量生成彩色视差图。
+
+## 数据目录
+
+示例数据放在 `Examples/` 下，每组数据按索引包含一张左目图和一张右目图：
+
+```text
+Examples/stereo/left_0000.png
+Examples/stereo/right_0000.png
+Examples/stereo/left_0001.png
+Examples/stereo/right_0001.png
+```
+
+`Examples/stereo` 中的图片是原始左右图，分辨率为 `1920x1080`。对应标定参数放在根目录 `stereo-camchain.yaml`。
+
+程序默认读取：
+
+```text
+Examples/stereo
+```
+
+目录中的图片文件名必须是 `left_<index>.<ext>` 或 `right_<index>.<ext>`，例如 `left_0000.png` 和 `right_0000.png`。程序会按相同索引配对，先一次性读入所有图片，再逐对生成视差图。未传 `--camchain` 时，程序假设输入图像已经完成双目标定和极线校正。对 `Examples/stereo` 原始图像，应传入 `--camchain stereo-camchain.yaml`。
+
+## 编译
+
+依赖：
+
+- CMake
+- C++17 编译器
+- OpenCV，至少需要 `core`、`imgcodecs`、`imgproc`、`calib3d`
+
+编译命令：
+
+```bash
+cmake -S . -B build
+cmake --build build -j
+```
+
+运行测试：
+
+```bash
+ctest --test-dir build --output-on-failure
+```
+
+## 基本运行
+
+```bash
+./build/stereo_sgbm_3way \
+  --input Examples/stereo \
+  --camchain stereo-camchain.yaml \
+  --output build/disparities
+```
+
+程序会输出：
+
+- 输入目录和输出目录
+- 配对数量
+- 输入图像尺寸
+- 是否启用校正及 camchain 路径
+- SGBM 参数
+- 平均耗时
+- FPS
+- 最小/最大耗时
+- 输出目录中的彩色 8-bit 视差图，例如 `disparity_0000.png`
+- 若启用 `--save-rectified-pairs`，额外输出 `rectified_pair_<index>.png`，左半边为校正后的左图，右半边为校正后的右图
+
+## 完整示例
+
+```bash
+./build/stereo_sgbm_3way \
+  --input Examples/stereo \
+  --camchain stereo-camchain.yaml \
+  --output build/disparities \
+  --mode 3way \
+  --num-disparities 64 \
+  --block-size 5 \
+  --p1 200 \
+  --p2 800 \
+  --uniqueness-ratio 12 \
+  --speckle-window-size 100 \
+  --speckle-range 2 \
+  --disp12-max-diff 1 \
+  --median-blur 3 \
+  --scale 0.25 \
+  --save-rectified-pairs
+```
+
+## 参数说明
+
+| 参数 | 默认值 | 含义 |
+| --- | --- | --- |
+| `--input PATH` | `Examples/stereo` | 输入图片目录。图片文件名必须匹配 `left_<index>` 或 `right_<index>`，程序按索引配对。 |
+| `--output PATH` | `disparities` | 输出目录。生成 `disparity_<index>.png` 形式的彩色 8-bit 视差图。 |
+| `--camchain PATH` | 空 | 可选。Kalibr camchain 标定文件路径；传入后先对原始左右图做去畸变和极线校正。当前支持 `pinhole` + `radtan`。 |
+| `--mode NAME` | `3way` | SGBM 模式，可选 `sgbm`、`3way`、`hh`、`hh4`。 |
+| `--min-disparity N` | `0` | 最小视差。多数校正后的双目图像使用 `0`。 |
+| `--num-disparities N` | `64` | 视差搜索范围，必须是 16 的正整数倍。 |
+| `--block-size N` | `5` | 匹配窗口大小，必须是大于等于 3 的奇数。 |
+| `--p1 N` | `8 * blockSize^2` | 视差小变化的平滑惩罚项。 |
+| `--p2 N` | `32 * blockSize^2` | 视差大变化的平滑惩罚项，通常应大于或等于 `P1`。 |
+| `--uniqueness-ratio N` | `10` | 唯一性检查阈值，值越大匹配越严格。 |
+| `--speckle-window-size N` | `100` | 小连通噪声区域过滤窗口大小，设为 `0` 可关闭。 |
+| `--speckle-range N` | `2` | speckle 滤波允许的视差变化范围。 |
+| `--disp12-max-diff N` | `1` | 左右一致性检查阈值，越小越严格。 |
+| `--pre-filter-cap N` | `31` | 预滤波截断值，影响输入梯度范围。 |
+| `--median-blur N` | `0` | 对最终视差图做中值滤波。`0` 关闭；启用时必须是大于等于 3 的奇数。 |
+| `--scale FLOAT` | `0.25` | 对参与 SGBM 的左右图做等比缩放。若启用 `--camchain`，缩放发生在校正之后。取值范围为 `> 0` 且 `<= 1.0`。默认会把 `1920x1080` 缩到 `480x270`。 |
+| `--save-rectified-pairs` | 关闭 | 保存校正后的左右图拼接结果，文件名为 `rectified_pair_<index>.png`，左半边是左图，右半边是右图。保存发生在 `--scale` 缩放之前。未启用 `--camchain` 时保存原始左右图拼接结果。 |
+| `--help` | - | 打印帮助信息。 |
+
+## SGBM 模式选择
+
+| 模式 | 含义 | 特点 |
+| --- | --- | --- |
+| `3way` | `cv::StereoSGBM::MODE_SGBM_3WAY` | 默认模式，速度快，适合实时或接近实时场景。 |
+| `sgbm` | `cv::StereoSGBM::MODE_SGBM` | 标准 SGBM，速度和效果较均衡。 |
+| `hh` | `cv::StereoSGBM::MODE_HH` | 全路径动态规划，通常更精细，但速度慢、内存占用更高。 |
+| `hh4` | `cv::StereoSGBM::MODE_HH4` | HH 的 4 路版本，通常介于 `sgbm` 和 `hh` 之间。 |
+
+## 输出说明
+
+`--output` 是输出目录，程序会为每个配对索引生成一个归一化后的彩色 8-bit 图像，只适合可视化，不适合直接测距。输出文件名示例：
+
+```text
+build/disparities/disparity_0000.png
+build/disparities/disparity_0001.png
+```
+
+颜色含义：
+
+| 颜色 | 视差值 | 距离含义 |
+| --- | --- | --- |
+| 蓝色 | 小，接近 0 | 视差小，物体距离远 |
+| 青色到绿色 | 中低 | 中远距离 |
+| 黄色 | 中高 | 中近距离 |
+| 红色 | 大，接近最大值 | 视差大，物体距离近 |
+| 纯黑色 | 无效值 | 匹配失败或被遮挡区域 |
+
+如果要做深度计算，需要改代码保存 OpenCV 原始 `CV_16S` 视差图，并使用除以 16 后的真实视差值：
+
+```text
+depth = fx * baseline / disparity
+```
+
+其中 `fx` 是左相机焦距，`baseline` 是双目基线长度，`disparity` 必须使用除以 16 后的真实视差值。
+
+## 调参建议
+
+提高精度时可以优先尝试：
+
+```bash
+--mode hh
+--num-disparities 192
+--block-size 5
+--uniqueness-ratio 12
+--speckle-window-size 100
+--speckle-range 2
+--disp12-max-diff 1
+--median-blur 3
+```
+
+提高速度时可以优先尝试：
+
+```bash
+--mode 3way
+--scale 0.25
+--num-disparities 64
+--block-size 5
+--median-blur 0
+```
+
+当前默认参数就是这个实时档。在一台 OpenCV 4.6 + TBB 8 线程机器上，`Examples/stereo` 使用 `--camchain stereo-camchain.yaml --scale 0.25 --num-disparities 64 --mode 3way` 的 `StereoSGBM compute timing` 通常高于 20 FPS。这个计时只覆盖每对图片的 SGBM `compute()`，不包含进程启动、读图、校正、缩放、可视化和写 PNG。
+
+常见取舍：
+
+- `scale` 越小，参与计算的像素越少，速度越快，但视差图分辨率和细节会降低。当前默认 `0.25` 用于稳定达到 20 FPS 以上；想要更清晰可尝试 `0.3`、`0.35` 或 `0.5`。
+- `num-disparities` 越大，可搜索的深度范围越大，但速度越慢。
+- `block-size` 越小，边缘细节越好，但噪声可能更多。
+- `block-size` 越大，视差图越平滑，但细节和边缘可能变差。
+- `uniqueness-ratio` 越大，错误匹配更少，但无效区域可能增加。
+- `mode=hh` 通常比 `mode=3way` 更慢，但可能获得更细的视差结果。
+
+## 查看帮助
+
+```bash
+./build/stereo_sgbm_3way --help
+```

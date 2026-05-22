@@ -1,0 +1,135 @@
+cmake_minimum_required(VERSION 3.16)
+
+project(stereo_sgbm_3way_app LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+find_package(OpenCV REQUIRED COMPONENTS core imgcodecs imgproc calib3d)
+
+add_library(stereo_sgbm_core STATIC
+    src/options.cpp
+    src/stereo_io.cpp
+    src/camchain.cpp
+    src/processing.cpp
+    src/pipeline.cpp
+)
+
+target_include_directories(stereo_sgbm_core
+    PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
+target_link_libraries(stereo_sgbm_core PUBLIC ${OpenCV_LIBS})
+
+add_executable(stereo_sgbm_3way
+    src/stereo_sgbm_3way.cpp
+)
+
+target_link_libraries(stereo_sgbm_3way PRIVATE stereo_sgbm_core)
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(stereo_sgbm_unit_tests
+        tests/unit_tests.cpp
+    )
+    target_link_libraries(stereo_sgbm_unit_tests PRIVATE stereo_sgbm_core)
+
+    add_test(
+        NAME stereo_sgbm_unit_tests
+        COMMAND stereo_sgbm_unit_tests
+    )
+    set_tests_properties(stereo_sgbm_unit_tests PROPERTIES
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+
+    add_test(
+        NAME stereo_sgbm_batch_defaults_smoke
+        COMMAND /usr/bin/env bash -c
+            "outdir=\"${CMAKE_CURRENT_BINARY_DIR}/batch_defaults\"; rm -rf \"$outdir\"; output=\"$(${CMAKE_CURRENT_BINARY_DIR}/stereo_sgbm_3way --input ${CMAKE_CURRENT_SOURCE_DIR}/Examples/stereo --camchain ${CMAKE_CURRENT_SOURCE_DIR}/stereo-camchain.yaml --output \"$outdir\" 2>&1)\"; status=$?; test $status -eq 0 && printf '%s\n' \"$output\" | grep -q 'Pairs:       6' && printf '%s\n' \"$output\" | grep -q 'scale=0.25' && printf '%s\n' \"$output\" | grep -q 'numDisparities=64' && test -f \"$outdir/disparity_0000.png\" && test -f \"$outdir/disparity_0005.png\" && python3 - \"$outdir/disparity_0000.png\" <<'PY'\nimport cv2\nimport sys\nimage = cv2.imread(sys.argv[1], cv2.IMREAD_UNCHANGED)\nassert image is not None\nassert image.ndim == 3, image.shape\nassert image.shape[2] == 3, image.shape\nassert (image != 0).any(), 'expected colored valid disparity pixels'\nPY\nfile \"$outdir/disparity_0000.png\" | grep -q '8-bit/color RGB'"
+    )
+
+    add_test(
+        NAME stereo_sgbm_extended_options_smoke
+        COMMAND stereo_sgbm_3way
+            --input ${CMAKE_CURRENT_SOURCE_DIR}/Examples/stereo
+            --camchain ${CMAKE_CURRENT_SOURCE_DIR}/stereo-camchain.yaml
+            --output ${CMAKE_CURRENT_BINARY_DIR}/batch_extended
+            --mode hh
+            --num-disparities 64
+            --p1 200
+            --p2 800
+            --median-blur 3
+            --scale 0.25
+    )
+    set_tests_properties(stereo_sgbm_extended_options_smoke PROPERTIES
+        PASS_REGULAR_EXPRESSION "mode=hh"
+    )
+
+    add_test(
+        NAME stereo_sgbm_scale_option_smoke
+        COMMAND stereo_sgbm_3way
+            --input ${CMAKE_CURRENT_SOURCE_DIR}/Examples/stereo
+            --camchain ${CMAKE_CURRENT_SOURCE_DIR}/stereo-camchain.yaml
+            --output ${CMAKE_CURRENT_BINARY_DIR}/batch_scaled
+            --scale 0.5
+    )
+    set_tests_properties(stereo_sgbm_scale_option_smoke PROPERTIES
+        PASS_REGULAR_EXPRESSION "scale=0.5"
+    )
+
+    add_test(
+        NAME stereo_sgbm_camchain_rectification_smoke
+        COMMAND stereo_sgbm_3way
+            --input ${CMAKE_CURRENT_SOURCE_DIR}/Examples/stereo
+            --camchain ${CMAKE_CURRENT_SOURCE_DIR}/stereo-camchain.yaml
+            --output ${CMAKE_CURRENT_BINARY_DIR}/batch_rectified
+            --scale 0.25
+    )
+    set_tests_properties(stereo_sgbm_camchain_rectification_smoke PROPERTIES
+        PASS_REGULAR_EXPRESSION "Rectification: enabled"
+    )
+
+    add_test(
+        NAME stereo_sgbm_save_rectified_pairs_smoke
+        COMMAND /usr/bin/env bash -c
+            "outdir=\"${CMAKE_CURRENT_BINARY_DIR}/batch_rectified_pairs\"; rm -rf \"$outdir\"; output=\"$(${CMAKE_CURRENT_BINARY_DIR}/stereo_sgbm_3way --input ${CMAKE_CURRENT_SOURCE_DIR}/Examples/stereo --camchain ${CMAKE_CURRENT_SOURCE_DIR}/stereo-camchain.yaml --output \"$outdir\" --scale 0.25 --save-rectified-pairs 2>&1)\"; status=$?; test $status -eq 0 && printf '%s\n' \"$output\" | grep -q 'Rectified pairs: saved' && test -f \"$outdir/rectified_pair_0000.png\" && python3 - \"$outdir/rectified_pair_0000.png\" <<'PY'\nimport cv2\nimport sys\nimage = cv2.imread(sys.argv[1], cv2.IMREAD_UNCHANGED)\nassert image is not None\nassert image.ndim == 2, image.shape\nassert image.shape == (1080, 3840), image.shape\nPY"
+    )
+
+    add_test(
+        NAME stereo_sgbm_camchain_missing_file_fails
+        COMMAND /usr/bin/env bash -c
+            "output=\"$(${CMAKE_CURRENT_BINARY_DIR}/stereo_sgbm_3way --input ${CMAKE_CURRENT_SOURCE_DIR}/Examples/stereo --camchain ${CMAKE_CURRENT_SOURCE_DIR}/missing-camchain.yaml --output ${CMAKE_CURRENT_BINARY_DIR}/missing_camchain_batch 2>&1)\"; status=$?; test $status -ne 0 && printf '%s\n' \"$output\" | grep -q 'failed to read camchain'"
+    )
+
+    add_test(
+        NAME stereo_sgbm_camchain_size_mismatch_fails
+        COMMAND /usr/bin/env bash -c
+            "output=\"$(${CMAKE_CURRENT_BINARY_DIR}/stereo_sgbm_3way --input ${CMAKE_CURRENT_SOURCE_DIR}/Examples/stereo --camchain ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/mismatched-camchain.yaml --output ${CMAKE_CURRENT_BINARY_DIR}/mismatched_camchain_batch 2>&1)\"; status=$?; test $status -ne 0 && printf '%s\n' \"$output\" | grep -q 'image size .* does not match camchain resolution'"
+    )
+
+    add_test(
+        NAME stereo_sgbm_missing_input_dir_fails
+        COMMAND /usr/bin/env bash -c
+            "output=\"$(${CMAKE_CURRENT_BINARY_DIR}/stereo_sgbm_3way --input ${CMAKE_CURRENT_BINARY_DIR}/does-not-exist --output ${CMAKE_CURRENT_BINARY_DIR}/missing_input_batch 2>&1)\"; status=$?; test $status -ne 0 && printf '%s\n' \"$output\" | grep -q 'input path is not a directory'"
+    )
+
+    add_test(
+        NAME stereo_sgbm_missing_pair_fails
+        COMMAND /usr/bin/env bash -c
+            "indir=\"${CMAKE_CURRENT_BINARY_DIR}/missing_pair_input\"; rm -rf \"$indir\"; mkdir -p \"$indir\"; cp ${CMAKE_CURRENT_SOURCE_DIR}/Examples/stereo/left_0000.png \"$indir/left_0000.png\"; output=\"$(${CMAKE_CURRENT_BINARY_DIR}/stereo_sgbm_3way --input \"$indir\" --output ${CMAKE_CURRENT_BINARY_DIR}/missing_pair_output 2>&1)\"; status=$?; test $status -ne 0 && printf '%s\n' \"$output\" | grep -q 'missing right image for index 0000'"
+    )
+
+    add_test(
+        NAME stereo_sgbm_invalid_image_name_fails
+        COMMAND /usr/bin/env bash -c
+            "indir=\"${CMAKE_CURRENT_BINARY_DIR}/invalid_name_input\"; rm -rf \"$indir\"; mkdir -p \"$indir\"; cp ${CMAKE_CURRENT_SOURCE_DIR}/Examples/stereo/left_0000.png \"$indir/foo.png\"; output=\"$(${CMAKE_CURRENT_BINARY_DIR}/stereo_sgbm_3way --input \"$indir\" --output ${CMAKE_CURRENT_BINARY_DIR}/invalid_name_output 2>&1)\"; status=$?; test $status -ne 0 && printf '%s\n' \"$output\" | grep -q 'image file name must match left_<index> or right_<index>'"
+    )
+
+    add_test(
+        NAME stereo_sgbm_output_file_fails
+        COMMAND /usr/bin/env bash -c
+            "outfile=\"${CMAKE_CURRENT_BINARY_DIR}/not_a_directory\"; rm -rf \"$outfile\"; printf 'x' > \"$outfile\"; output=\"$(${CMAKE_CURRENT_BINARY_DIR}/stereo_sgbm_3way --input ${CMAKE_CURRENT_SOURCE_DIR}/Examples/stereo --output \"$outfile\" 2>&1)\"; status=$?; test $status -ne 0 && printf '%s\n' \"$output\" | grep -q 'output path exists and is not a directory'"
+    )
+endif()
