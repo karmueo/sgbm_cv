@@ -2,14 +2,17 @@
 #include <filesystem>
 #include <functional>
 #include <fstream>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include <opencv2/core.hpp>
+#include <opencv2/imgcodecs.hpp>
 
 #include "sgbm_app/camchain.hpp"
 #include "sgbm_app/options.hpp"
+#include "sgbm_app/pipeline.hpp"
 #include "sgbm_app/processing.hpp"
 #include "sgbm_app/realtime_sgbm_processor.hpp"
 #include "sgbm_app/stereo_io.hpp"
@@ -82,6 +85,70 @@ void testDiscoverStereoPairsDetectsMissingRight() {
     std::filesystem::remove_all(dir);
 }
 
+void testDiscoverStereoPairsSupportsSingleSampleDirectory() {
+    const auto root = makeTempDir("sgbm_unit_single_sample");
+    const auto sample = root / "kitti";
+    std::filesystem::create_directories(sample);
+    std::ofstream(sample / "left.png").put('x');
+    std::ofstream(sample / "right.png").put('x');
+    std::ofstream(sample / "ground.png").put('x');
+
+    const std::vector<sgbm_app::StereoPairPaths> pairs =
+        sgbm_app::discoverStereoPairs(sample.string());
+
+    assert(pairs.size() == 1);
+    assert(pairs[0].index == "kitti");
+    assert(pairs[0].left_path.filename() == "left.png");
+    assert(pairs[0].right_path.filename() == "right.png");
+
+    const std::vector<sgbm_app::StereoPairPaths> trailing_separator_pairs =
+        sgbm_app::discoverStereoPairs(sample.string() + std::filesystem::path::preferred_separator);
+
+    assert(trailing_separator_pairs.size() == 1);
+    assert(trailing_separator_pairs[0].index == "kitti");
+
+    std::filesystem::remove_all(root);
+}
+
+void testDiscoverStereoPairsSupportsSamplesRootDirectory() {
+    const auto root = makeTempDir("sgbm_unit_samples_root");
+    const auto cones = root / "cones";
+    const auto teddy = root / "teddy";
+    std::filesystem::create_directories(cones);
+    std::filesystem::create_directories(teddy);
+    std::ofstream(cones / "left.png").put('x');
+    std::ofstream(cones / "right.png").put('x');
+    std::ofstream(teddy / "left.png").put('x');
+    std::ofstream(teddy / "right.png").put('x');
+    std::ofstream(teddy / "ground.png").put('x');
+
+    const std::vector<sgbm_app::StereoPairPaths> pairs =
+        sgbm_app::discoverStereoPairs(root.string());
+
+    assert(pairs.size() == 2);
+    assert(pairs[0].index == "cones");
+    assert(pairs[0].left_path.filename() == "left.png");
+    assert(pairs[0].right_path.filename() == "right.png");
+    assert(pairs[1].index == "teddy");
+    assert(pairs[1].left_path.filename() == "left.png");
+    assert(pairs[1].right_path.filename() == "right.png");
+
+    std::filesystem::remove_all(root);
+}
+
+void testDiscoverStereoPairsDetectsMissingSampleRight() {
+    const auto root = makeTempDir("sgbm_unit_missing_sample_right");
+    const auto sample = root / "kitti";
+    std::filesystem::create_directories(sample);
+    std::ofstream(sample / "left.png").put('x');
+
+    expectThrowsWith("missing right image for sample kitti", [&] {
+        (void)sgbm_app::discoverStereoPairs(root.string());
+    });
+
+    std::filesystem::remove_all(root);
+}
+
 void testLoadCamchainFixture() {
     const sgbm_app::StereoCalibration calibration =
         sgbm_app::loadCamchain("stereo-camchain.yaml");
@@ -111,6 +178,45 @@ void testDisparityVisualization() {
     expectThrowsWith("computed disparity contains no valid pixels", [&] {
         (void)sgbm_app::makeDisparityVisualizationColor(invalid, 0);
     });
+}
+
+void testValidateSgbmImageGeometryRejectsTooWideDisparitySearch() {
+    sgbm_app::SgbmParameters parameters;
+    parameters.min_disparity = 0;
+    parameters.num_disparities = 208;
+
+    sgbm_app::validateSgbmImageGeometry(parameters, cv::Size(216, 190), "sample bull");
+
+    parameters.num_disparities = 224;
+    expectThrowsWith("sample bull image size 216x190 is too narrow", [&] {
+        sgbm_app::validateSgbmImageGeometry(parameters, cv::Size(216, 190), "sample bull");
+    });
+}
+
+void testBatchProcessorRejectsTooWideDisparityBeforeWritingOutput() {
+    const auto root = makeTempDir("sgbm_unit_batch_geometry");
+    const auto output = root / "output";
+    cv::Mat left(190, 216, CV_8UC1, cv::Scalar(128));
+    cv::Mat right(190, 216, CV_8UC1, cv::Scalar(128));
+    assert(cv::imwrite((root / "left.png").string(), left));
+    assert(cv::imwrite((root / "right.png").string(), right));
+
+    sgbm_app::Options options;
+    options.input_dir = root.string();
+    options.output_dir = output.string();
+    options.num_disparities = 224;
+    options.scale = 1.0;
+    options.save_rectified_pairs = true;
+
+    const sgbm_app::StereoBatchProcessor processor;
+    std::ostringstream stream;
+    expectThrowsWith("sample sgbm_unit_batch_geometry image size 216x190 is too narrow", [&] {
+        (void)processor.run(options, stream);
+    });
+    assert(!std::filesystem::exists(output / "rectified_pair_sgbm_unit_batch_geometry.png"));
+    assert(!std::filesystem::exists(output / "disparity_sgbm_unit_batch_geometry.png"));
+
+    std::filesystem::remove_all(root);
 }
 
 void testV4l2ViewerDefaults() {
@@ -279,6 +385,17 @@ void testRealtimeSgbmProcessorProducesColorDisparity() {
     assert(result.compute_milliseconds >= 0.0);
 }
 
+void testRealtimeSgbmProcessorRejectsTooWideDisparitySearch() {
+    const sgbm_app::V4l2StereoRectifier rectifier(makeRealtimeStereoCalibration());
+    sgbm_app::SgbmParameters parameters;
+    parameters.num_disparities = 64;
+    parameters.scale = 0.5;
+
+    expectThrowsWith("realtime stereo frame image size 48x16 is too narrow", [&] {
+        (void)sgbm_app::RealtimeStereoSgbmProcessor(rectifier, parameters);
+    });
+}
+
 }  // namespace
 
 int main() {
@@ -286,8 +403,13 @@ int main() {
     testParseArgsRejectsInvalidInteger();
     testImageNameParsing();
     testDiscoverStereoPairsDetectsMissingRight();
+    testDiscoverStereoPairsSupportsSingleSampleDirectory();
+    testDiscoverStereoPairsSupportsSamplesRootDirectory();
+    testDiscoverStereoPairsDetectsMissingSampleRight();
     testLoadCamchainFixture();
     testDisparityVisualization();
+    testValidateSgbmImageGeometryRejectsTooWideDisparitySearch();
+    testBatchProcessorRejectsTooWideDisparityBeforeWritingOutput();
     testV4l2ViewerDefaults();
     testV4l2ViewerParsesCamchainPath();
     testV4l2ViewerPipelineUsesMjpegCaps();
@@ -298,5 +420,6 @@ int main() {
     testV4l2SgbmViewerDefaultsCamchain();
     testV4l2SgbmViewerParsesCaptureAndSgbmOptions();
     testRealtimeSgbmProcessorProducesColorDisparity();
+    testRealtimeSgbmProcessorRejectsTooWideDisparitySearch();
     return 0;
 }

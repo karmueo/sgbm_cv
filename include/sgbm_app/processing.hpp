@@ -11,6 +11,8 @@
 #include <opencv2/calib3d.hpp>
 #include <opencv2/core.hpp>
 
+#include <string>
+
 namespace sgbm_app {
 
 /**
@@ -56,6 +58,22 @@ SgbmParameters sgbmParametersFromOptions(const Options& options);
  * @param parameters 待校验参数。
  */
 void validateSgbmParameters(const SgbmParameters& parameters);
+/**
+ * @brief 计算指定缩放比例下的处理图像尺寸。
+ * @param image_size 输入图像尺寸。
+ * @param scale 缩放比例。
+ * @return 缩放后的图像尺寸。
+ */
+cv::Size scaledImageSize(const cv::Size& image_size, double scale);
+/**
+ * @brief 校验图像尺寸是否适合当前 StereoSGBM 搜索范围。
+ * @param parameters StereoSGBM 参数。
+ * @param image_size 实际参与匹配的图像尺寸。
+ * @param image_label 用于错误信息的图像来源描述。
+ */
+void validateSgbmImageGeometry(const SgbmParameters& parameters,
+                               const cv::Size& image_size,
+                               const std::string& image_label);
 /**
  * @brief 使用已加载的标定结果对双目图像进行校正。
  * @param calibration 双目标定数据。

@@ -22,6 +22,13 @@ struct PairAccumulator {
     fs::path right_path;
 };
 
+struct SamplePairScan {
+    bool saw_left = false;
+    bool saw_right = false;
+    fs::path left_path;
+    fs::path right_path;
+};
+
 }  // namespace
 
 cv::Mat loadGray(const std::string& path) {
@@ -86,10 +93,70 @@ ImageNameParts parseImageName(const fs::path& path) {
     return {side, index};
 }
 
+std::string sampleIndexForDirectory(const fs::path& path) {
+    const std::string index = path.filename().string();
+    if (!index.empty()) {
+        return index;
+    }
+    return "sample";
+}
+
+SamplePairScan scanSampleDirectory(const fs::path& path, const std::string& sample_index) {
+    SamplePairScan result;
+    for (const auto& entry : fs::directory_iterator(path)) {
+        if (!entry.is_regular_file()) {
+            continue;
+        }
+        const fs::path image_path = entry.path();
+        if (!isSupportedImagePath(image_path)) {
+            continue;
+        }
+
+        const std::string stem = lowerText(image_path.stem().string());
+        if (stem == "left") {
+            if (result.saw_left) {
+                throw std::runtime_error("duplicate left image for sample " + sample_index);
+            }
+            result.saw_left = true;
+            result.left_path = image_path;
+        } else if (stem == "right") {
+            if (result.saw_right) {
+                throw std::runtime_error("duplicate right image for sample " + sample_index);
+            }
+            result.saw_right = true;
+            result.right_path = image_path;
+        }
+    }
+    return result;
+}
+
+bool appendSamplePairIfPresent(const std::string& sample_index,
+                               const SamplePairScan& sample,
+                               std::vector<StereoPairPaths>& pairs) {
+    if (!sample.saw_left && !sample.saw_right) {
+        return false;
+    }
+    if (!sample.saw_left) {
+        throw std::runtime_error("missing left image for sample " + sample_index);
+    }
+    if (!sample.saw_right) {
+        throw std::runtime_error("missing right image for sample " + sample_index);
+    }
+    pairs.push_back({sample_index, sample.left_path, sample.right_path});
+    return true;
+}
+
 std::vector<StereoPairPaths> discoverStereoPairs(const std::string& input_dir) {
     const fs::path input_path(input_dir);
     if (!fs::is_directory(input_path)) {
         throw std::runtime_error("input path is not a directory: " + input_path.string());
+    }
+
+    std::vector<StereoPairPaths> sample_pairs;
+    const std::string direct_sample_index = sampleIndexForDirectory(input_path);
+    const SamplePairScan direct_sample = scanSampleDirectory(input_path, direct_sample_index);
+    if (appendSamplePairIfPresent(direct_sample_index, direct_sample, sample_pairs)) {
+        return sample_pairs;
     }
 
     std::map<std::string, PairAccumulator> by_index;
@@ -117,21 +184,37 @@ std::vector<StereoPairPaths> discoverStereoPairs(const std::string& input_dir) {
         }
     }
 
-    std::vector<StereoPairPaths> pairs;
-    pairs.reserve(by_index.size());
-    for (const auto& [index, pair] : by_index) {
-        if (pair.left_path.empty()) {
-            throw std::runtime_error("missing left image for index " + index);
+    if (!by_index.empty()) {
+        std::vector<StereoPairPaths> pairs;
+        pairs.reserve(by_index.size());
+        for (const auto& [index, pair] : by_index) {
+            if (pair.left_path.empty()) {
+                throw std::runtime_error("missing left image for index " + index);
+            }
+            if (pair.right_path.empty()) {
+                throw std::runtime_error("missing right image for index " + index);
+            }
+            pairs.push_back({index, pair.left_path, pair.right_path});
         }
-        if (pair.right_path.empty()) {
-            throw std::runtime_error("missing right image for index " + index);
-        }
-        pairs.push_back({index, pair.left_path, pair.right_path});
+        return pairs;
     }
-    if (pairs.empty()) {
+
+    for (const auto& entry : fs::directory_iterator(input_path)) {
+        if (!entry.is_directory()) {
+            continue;
+        }
+        const std::string sample_index = entry.path().filename().string();
+        const SamplePairScan sample = scanSampleDirectory(entry.path(), sample_index);
+        (void)appendSamplePairIfPresent(sample_index, sample, sample_pairs);
+    }
+    if (sample_pairs.empty()) {
         throw std::runtime_error("no stereo image pairs found in input directory: " + input_path.string());
     }
-    return pairs;
+    std::sort(sample_pairs.begin(), sample_pairs.end(), [](const StereoPairPaths& left,
+                                                           const StereoPairPaths& right) {
+        return left.index < right.index;
+    });
+    return sample_pairs;
 }
 
 std::vector<LoadedStereoPair> loadStereoPairs(const std::vector<StereoPairPaths>& pairs) {

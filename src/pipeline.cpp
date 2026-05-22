@@ -41,7 +41,8 @@ int StereoBatchProcessor::run(const Options& options, std::ostream& output) cons
         calibration = loadCamchain(options.camchain_path);
     }
 
-    cv::Ptr<cv::StereoSGBM> matcher = createMatcher(options);
+    const SgbmParameters sgbm_parameters = sgbmParametersFromOptions(options);
+    cv::Ptr<cv::StereoSGBM> matcher = createMatcher(sgbm_parameters);
     std::vector<double> timings;
     timings.reserve(pairs.size());
 
@@ -59,18 +60,19 @@ int StereoBatchProcessor::run(const Options& options, std::ostream& output) cons
             processing_right = rectified_right;
         }
 
+        const cv::Mat left = resizeByScale(processing_left, options.scale);
+        const cv::Mat right = resizeByScale(processing_right, options.scale);
+        validateSgbmImageGeometry(sgbm_parameters, left.size(), "sample " + pair.index);
+        if (!have_processing_size) {
+            first_processing_size = left.size();
+            have_processing_size = true;
+        }
+
         if (options.save_rectified_pairs) {
             const cv::Mat rectified_pair = makeSideBySideStereoPair(processing_left, processing_right);
             const fs::path rectified_pair_path =
                 rectifiedPairOutputPathForIndex(options.output_dir, pair.index);
             writeImageOrThrow(rectified_pair_path.string(), rectified_pair);
-        }
-
-        const cv::Mat left = resizeByScale(processing_left, options.scale);
-        const cv::Mat right = resizeByScale(processing_right, options.scale);
-        if (!have_processing_size) {
-            first_processing_size = left.size();
-            have_processing_size = true;
         }
 
         cv::Mat disparity;

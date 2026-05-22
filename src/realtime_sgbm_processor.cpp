@@ -51,6 +51,11 @@ RealtimeStereoSgbmProcessor::RealtimeStereoSgbmProcessor(V4l2StereoRectifier rec
     : rectifier_(std::move(rectifier)),
       parameters_(std::move(parameters)) {
     validateSgbmParameters(parameters_);
+    const cv::Size combined_size = rectifier_.expectedCombinedFrameSize();
+    const cv::Size single_camera_size(combined_size.width / 2, combined_size.height);
+    validateSgbmImageGeometry(parameters_,
+                              scaledImageSize(single_camera_size, parameters_.scale),
+                              "realtime stereo frame");
     matcher_ = createMatcher(parameters_);
 }
 

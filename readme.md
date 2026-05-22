@@ -1,10 +1,10 @@
 # StereoSGBM MODE_3WAY 双目视差应用
 
-这是一个基于 OpenCV `StereoSGBM` 的 C++ 双目视差图生成程序。默认使用 `MODE_SGBM_3WAY`，支持传入双目图片文件夹，按 `left_<index>` / `right_<index>` 文件名配对，批量生成彩色视差图。
+这是一个基于 OpenCV `StereoSGBM` 的 C++ 双目视差图生成程序。默认使用 `MODE_SGBM_3WAY`，支持传入双目图片文件夹，按 `left_<index>` / `right_<index>` 文件名配对，也支持 `Examples/data/<sample>/left.png` 和 `right.png` 这类样本目录布局，批量生成彩色视差图。
 
 ## 数据目录
 
-示例数据放在 `Examples/` 下，每组数据按索引包含一张左目图和一张右目图：
+示例数据放在 `Examples/` 下。`Examples/stereo` 使用单目录多索引布局，每组数据按索引包含一张左目图和一张右目图：
 
 ```text
 Examples/stereo/left_0000.png
@@ -15,13 +15,29 @@ Examples/stereo/right_0001.png
 
 `Examples/stereo` 中的图片是原始左右图，分辨率为 `1920x1080`。对应标定参数放在根目录 `stereo-camchain.yaml`。
 
+`Examples/data` 使用样本子目录布局，每个子目录包含一组已配对图像：
+
+```text
+Examples/data/kitti/left.png
+Examples/data/kitti/right.png
+Examples/data/kitti/ground.png
+Examples/data/teddy/left.png
+Examples/data/teddy/right.png
+Examples/data/teddy/ground.png
+```
+
 程序默认读取：
 
 ```text
 Examples/stereo
 ```
 
-目录中的图片文件名必须是 `left_<index>.<ext>` 或 `right_<index>.<ext>`，例如 `left_0000.png` 和 `right_0000.png`。程序会按相同索引配对，先一次性读入所有图片，再逐对生成视差图。未传 `--camchain` 时，程序假设输入图像已经完成双目标定和极线校正。对 `Examples/stereo` 原始图像，应传入 `--camchain stereo-camchain.yaml`。
+输入目录支持两种读取方式：
+
+- 单目录多索引：图片文件名为 `left_<index>.<ext>` 或 `right_<index>.<ext>`，例如 `left_0000.png` 和 `right_0000.png`。程序按相同索引配对。
+- 样本目录：输入可以是 `Examples/data`，程序读取其一级子目录；也可以直接输入 `Examples/data/kitti`。每个样本目录中读取 `left.<ext>` 和 `right.<ext>`，`ground.<ext>` 会被忽略。
+
+未传 `--camchain` 时，程序假设输入图像已经完成双目标定和极线校正。对 `Examples/stereo` 原始图像，应传入 `--camchain stereo-camchain.yaml`。
 
 ## 编译
 
@@ -42,6 +58,49 @@ cmake --build build -j
 
 ```bash
 ctest --test-dir build --output-on-failure
+```
+
+## stereo_sgbm_3way 批处理快速使用
+
+`stereo_sgbm_3way` 是离线批处理视差图程序。对仓库自带的 `Examples/stereo` 原始左右图，推荐带上 camchain 做去畸变和极线校正：
+
+```bash
+./build/stereo_sgbm_3way \
+  --input Examples/stereo \
+  --camchain stereo-camchain.yaml \
+  --output build/disparities
+```
+
+如果输入图片已经完成双目标定和极线校正，可以不传 `--camchain`：
+
+```bash
+./build/stereo_sgbm_3way \
+  --input path/to/rectified_stereo_images \
+  --output build/disparities
+```
+
+输入目录可以使用 `left_0000.png` / `right_0000.png` 这类索引配对，也可以使用 `Examples/data/<sample>/left.png` / `right.png` 这类样本目录。输出目录会生成 `disparity_<index>.png` 彩色视差图；样本目录布局会使用样本名作为索引，例如 `disparity_kitti.png`。
+
+仓库自带的 `Examples/data` 可直接批量运行，不需要 camchain：
+
+```bash
+./build/stereo_sgbm_3way \
+  --input Examples/data \
+  --output build/disparities-data
+```
+
+也可以只处理其中一个样本：
+
+```bash
+./build/stereo_sgbm_3way \
+  --input Examples/data/kitti \
+  --output build/disparities-kitti
+```
+
+完整参数见下面“参数说明”，也可以运行：
+
+```bash
+./build/stereo_sgbm_3way --help
 ```
 
 ## V4L2 MJPEG 摄像头预览
@@ -98,6 +157,12 @@ v4l2src device=/dev/video11 ! image/jpeg,width=3840,height=1080,framerate=60/1 !
 `v4l2_sgbm_viewer` 将 V4L2 MJPEG 双目视频和 `StereoSGBM` 串成实时视差显示链路。它读取左右横向拼接帧，默认使用 `stereo-camchain.yaml` 做去畸变和极线校正，然后显示彩色视差图：
 
 ```bash
+./build/v4l2_sgbm_viewer
+```
+
+默认等价于：
+
+```bash
 ./build/v4l2_sgbm_viewer \
   --device /dev/video11 \
   --width 3840 \
@@ -108,7 +173,38 @@ v4l2src device=/dev/video11 ! image/jpeg,width=3840,height=1080,framerate=60/1 !
 
 窗口中按 `q` 或 `Esc` 退出。未传 `--camchain` 时默认读取 `stereo-camchain.yaml`，采集尺寸必须等于 camchain 单目宽度的 2 倍、高度一致。例如 `stereo-camchain.yaml` 的单目分辨率是 `1920x1080`，因此采集尺寸应为 `3840x1080`。
 
-实时程序复用批处理程序的 SGBM 调参选项，常用实时档示例：
+实时程序内部同样使用 OpenCV GStreamer 后端，采集管线和 `v4l2_mjpeg_viewer` 一致：
+
+```text
+v4l2src device=/dev/video11 ! image/jpeg,width=3840,height=1080,framerate=60/1 ! jpegdec ! videoconvert ! video/x-raw,format=BGR ! appsink drop=true max-buffers=1 sync=false
+```
+
+实时程序支持采集参数和 SGBM 调参参数，完整选项可通过 `./build/v4l2_sgbm_viewer --help` 查看：
+
+| 参数 | 默认值 | 含义 |
+| --- | --- | --- |
+| `--device PATH` | `/dev/video11` | V4L2 设备路径。 |
+| `--width N` | `3840` | 左右拼接后的采集总宽度。 |
+| `--height N` | `1080` | 采集高度。 |
+| `--fps N` | `60` | 采集帧率，写入 GStreamer caps 为 `N/1`。 |
+| `--camchain PATH` | `stereo-camchain.yaml` | Kalibr camchain 标定文件路径，用于去畸变和极线校正。 |
+| `--window-name NAME` | `V4L2 SGBM Viewer` | 显示窗口标题。 |
+| `--mode NAME` | `3way` | SGBM 模式，可选 `sgbm`、`3way`、`hh`、`hh4`。 |
+| `--min-disparity N` | `0` | 最小视差。 |
+| `--num-disparities N` | `64` | 视差搜索范围，必须是 16 的正整数倍。 |
+| `--block-size N` | `5` | 匹配窗口大小，必须是大于等于 3 的奇数。 |
+| `--p1 N` | `8 * blockSize^2` | 视差小变化的平滑惩罚项。 |
+| `--p2 N` | `32 * blockSize^2` | 视差大变化的平滑惩罚项，通常应大于或等于 `P1`。 |
+| `--uniqueness-ratio N` | `10` | 唯一性检查阈值，值越大匹配越严格。 |
+| `--speckle-window-size N` | `100` | 小连通噪声区域过滤窗口大小，设为 `0` 可关闭。 |
+| `--speckle-range N` | `2` | speckle 滤波允许的视差变化范围。 |
+| `--disp12-max-diff N` | `1` | 左右一致性检查阈值，越小越严格。 |
+| `--pre-filter-cap N` | `31` | 预滤波截断值，影响输入梯度范围。 |
+| `--median-blur N` | `0` | 对最终视差图做中值滤波。`0` 关闭；启用时必须是大于等于 3 的奇数。 |
+| `--scale FLOAT` | `0.25` | 对校正后的左右图做等比缩放再执行 SGBM。取值范围为 `> 0` 且 `<= 1.0`。默认会把单目 `1920x1080` 缩到 `480x270`。 |
+| `--help` | - | 打印帮助信息。 |
+
+常用实时档示例：
 
 ```bash
 ./build/v4l2_sgbm_viewer \
@@ -179,8 +275,8 @@ V4L2 MJPEG -> BGR 拼接帧 -> 拆分左右图 -> 去畸变/极线校正 -> 灰�
 
 | 参数 | 默认值 | 含义 |
 | --- | --- | --- |
-| `--input PATH` | `Examples/stereo` | 输入图片目录。图片文件名必须匹配 `left_<index>` 或 `right_<index>`，程序按索引配对。 |
-| `--output PATH` | `disparities` | 输出目录。生成 `disparity_<index>.png` 形式的彩色 8-bit 视差图。 |
+| `--input PATH` | `Examples/stereo` | 输入图片目录。支持 `left_<index>` / `right_<index>` 单目录多索引布局，也支持 `Examples/data/<sample>/left.png` / `right.png` 样本目录布局。 |
+| `--output PATH` | `disparities` | 输出目录。生成 `disparity_<index>.png` 形式的彩色 8-bit 视差图；样本目录布局使用样本名作为 `<index>`。 |
 | `--camchain PATH` | 空 | 可选。Kalibr camchain 标定文件路径；传入后先对原始左右图做去畸变和极线校正。当前支持 `pinhole` + `radtan`。 |
 | `--mode NAME` | `3way` | SGBM 模式，可选 `sgbm`、`3way`、`hh`、`hh4`。 |
 | `--min-disparity N` | `0` | 最小视差。多数校正后的双目图像使用 `0`。 |
@@ -214,6 +310,7 @@ V4L2 MJPEG -> BGR 拼接帧 -> 拆分左右图 -> 去畸变/极线校正 -> 灰�
 ```text
 build/disparities/disparity_0000.png
 build/disparities/disparity_0001.png
+build/disparities/disparity_kitti.png
 ```
 
 颜色含义：
@@ -274,4 +371,6 @@ depth = fx * baseline / disparity
 
 ```bash
 ./build/stereo_sgbm_3way --help
+./build/v4l2_mjpeg_viewer --help
+./build/v4l2_sgbm_viewer --help
 ```

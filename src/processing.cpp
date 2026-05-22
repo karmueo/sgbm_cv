@@ -57,6 +57,28 @@ void validateSgbmParameters(const SgbmParameters& parameters) {
     }
 }
 
+cv::Size scaledImageSize(const cv::Size& image_size, double scale) {
+    const int width = std::max(1, cvRound(static_cast<double>(image_size.width) * scale));
+    const int height = std::max(1, cvRound(static_cast<double>(image_size.height) * scale));
+    return cv::Size(width, height);
+}
+
+void validateSgbmImageGeometry(const SgbmParameters& parameters,
+                               const cv::Size& image_size,
+                               const std::string& image_label) {
+    const int last_disparity = parameters.min_disparity + parameters.num_disparities;
+    if (last_disparity >= image_size.width) {
+        throw std::runtime_error(image_label + " image size " + sizeText(image_size) +
+                                 " is too narrow for minDisparity=" +
+                                 std::to_string(parameters.min_disparity) +
+                                 " and numDisparities=" +
+                                 std::to_string(parameters.num_disparities) +
+                                 "; processing width must be at least " +
+                                 std::to_string(last_disparity + 1) +
+                                 ". Increase --scale or lower --num-disparities.");
+    }
+}
+
 void rectifyStereoPair(const StereoCalibration& calibration,
                        const cv::Mat& left,
                        const cv::Mat& right,
@@ -104,10 +126,8 @@ cv::Mat resizeByScale(const cv::Mat& image, double scale) {
         return image;
     }
 
-    const int width = std::max(1, cvRound(static_cast<double>(image.cols) * scale));
-    const int height = std::max(1, cvRound(static_cast<double>(image.rows) * scale));
     cv::Mat resized;
-    cv::resize(image, resized, cv::Size(width, height), 0.0, 0.0, cv::INTER_AREA);
+    cv::resize(image, resized, scaledImageSize(image.size(), scale), 0.0, 0.0, cv::INTER_AREA);
     return resized;
 }
 
