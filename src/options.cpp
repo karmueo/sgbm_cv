@@ -1,5 +1,7 @@
 #include "sgbm_app/options.hpp"
 
+#include "sgbm_app/processing.hpp"
+
 #include <cmath>
 #include <cstdlib>
 #include <exception>
@@ -165,28 +167,7 @@ int modeValue(const std::string& mode) {
 }
 
 void validateOptions(const Options& options) {
-    modeValue(options.mode);
-    if (options.num_disparities <= 0 || options.num_disparities % 16 != 0) {
-        throw std::runtime_error("--num-disparities must be a positive multiple of 16");
-    }
-    if (options.block_size < 3 || options.block_size % 2 == 0) {
-        throw std::runtime_error("--block-size must be odd and >= 3");
-    }
-    if (options.p1.has_value() && *options.p1 < 0) {
-        throw std::runtime_error("--p1 must be >= 0");
-    }
-    if (options.p2.has_value() && *options.p2 < 0) {
-        throw std::runtime_error("--p2 must be >= 0");
-    }
-    if (options.p1.has_value() && options.p2.has_value() && *options.p2 < *options.p1) {
-        throw std::runtime_error("--p2 should be greater than or equal to --p1");
-    }
-    if (options.median_blur != 0 && (options.median_blur < 3 || options.median_blur % 2 == 0)) {
-        throw std::runtime_error("--median-blur must be 0, or an odd value >= 3");
-    }
-    if (!std::isfinite(options.scale) || options.scale <= 0.0 || options.scale > 1.0) {
-        throw std::runtime_error("--scale must be > 0 and <= 1.0");
-    }
+    validateSgbmParameters(sgbmParametersFromOptions(options));
 }
 
 }  // namespace sgbm_app

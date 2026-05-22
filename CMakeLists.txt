@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-find_package(OpenCV REQUIRED COMPONENTS core imgcodecs imgproc calib3d)
+find_package(OpenCV REQUIRED COMPONENTS core imgcodecs imgproc calib3d highgui videoio)
 
 add_library(stereo_sgbm_core STATIC
     src/options.cpp
@@ -23,18 +23,44 @@ target_include_directories(stereo_sgbm_core
 
 target_link_libraries(stereo_sgbm_core PUBLIC ${OpenCV_LIBS})
 
+add_library(v4l2_viewer_support STATIC
+    src/realtime_sgbm_processor.cpp
+    src/v4l2_sgbm_viewer_options.cpp
+    src/v4l2_viewer_options.cpp
+    src/v4l2_stereo_rectifier.cpp
+)
+
+target_include_directories(v4l2_viewer_support
+    PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
+target_link_libraries(v4l2_viewer_support PUBLIC stereo_sgbm_core)
+
 add_executable(stereo_sgbm_3way
     src/stereo_sgbm_3way.cpp
 )
 
 target_link_libraries(stereo_sgbm_3way PRIVATE stereo_sgbm_core)
 
+add_executable(v4l2_mjpeg_viewer
+    src/v4l2_mjpeg_viewer.cpp
+)
+
+target_link_libraries(v4l2_mjpeg_viewer PRIVATE v4l2_viewer_support ${OpenCV_LIBS})
+
+add_executable(v4l2_sgbm_viewer
+    src/v4l2_sgbm_viewer.cpp
+)
+
+target_link_libraries(v4l2_sgbm_viewer PRIVATE v4l2_viewer_support ${OpenCV_LIBS})
+
 include(CTest)
 if(BUILD_TESTING)
     add_executable(stereo_sgbm_unit_tests
         tests/unit_tests.cpp
     )
-    target_link_libraries(stereo_sgbm_unit_tests PRIVATE stereo_sgbm_core)
+    target_link_libraries(stereo_sgbm_unit_tests PRIVATE stereo_sgbm_core v4l2_viewer_support)
 
     add_test(
         NAME stereo_sgbm_unit_tests
@@ -42,6 +68,20 @@ if(BUILD_TESTING)
     )
     set_tests_properties(stereo_sgbm_unit_tests PROPERTIES
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+
+    add_test(
+        NAME v4l2_sgbm_viewer_help_smoke
+        COMMAND v4l2_sgbm_viewer --help
+    )
+    set_tests_properties(v4l2_sgbm_viewer_help_smoke PROPERTIES
+        PASS_REGULAR_EXPRESSION "Open a V4L2 MJPEG stereo stream"
+    )
+
+    add_test(
+        NAME v4l2_sgbm_viewer_rejects_empty_camchain
+        COMMAND /usr/bin/env bash -c
+            "output=\"$(${CMAKE_CURRENT_BINARY_DIR}/v4l2_sgbm_viewer --camchain '' 2>&1)\"; status=$?; test $status -ne 0 && printf '%s\n' \"$output\" | grep -q -- '--camchain must not be empty'"
     )
 
     add_test(

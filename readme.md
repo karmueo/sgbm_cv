@@ -44,6 +44,94 @@ cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
 
+## V4L2 MJPEG 摄像头预览
+
+仓库也提供一个独立预览程序 `v4l2_mjpeg_viewer`，用于打开 V4L2 MJPEG 设备并显示视频。默认参数对应：
+
+```bash
+v4l2-ctl -d /dev/video11 --list-formats-ext
+
+gst-launch-1.0 v4l2src device=/dev/video11 \
+  ! image/jpeg,width=3840,height=1080,framerate=60/1 \
+  ! jpegdec ! videoconvert ! autovideosink
+```
+
+编译后运行：
+
+```bash
+./build/v4l2_mjpeg_viewer
+```
+
+窗口中按 `q` 或 `Esc` 退出。可通过参数切换设备、分辨率和帧率：
+
+```bash
+./build/v4l2_mjpeg_viewer \
+  --device /dev/video11 \
+  --width 3840 \
+  --height 1080 \
+  --fps 60
+```
+
+若设备输出为左右图横向拼接的双目帧，可传入 Kalibr camchain 做实时去畸变和极线校正。程序会把 `3840x1080` 输入拆成左、右两个 `1920x1080` 图像，校正后再拼接显示，便于观察右图 y 坐标是否和左图对齐：
+
+```bash
+./build/v4l2_mjpeg_viewer \
+  --device /dev/video11 \
+  --width 3840 \
+  --height 1080 \
+  --fps 60 \
+  --camchain stereo-camchain.yaml
+```
+
+启用 `--camchain` 时，采集宽度必须等于 camchain 单目宽度的 2 倍，高度必须一致。例如 `stereo-camchain.yaml` 的单目分辨率是 `1920x1080`，因此输入必须是 `3840x1080`。
+
+程序内部使用 OpenCV GStreamer 后端，等价 pipeline 为：
+
+```text
+v4l2src device=/dev/video11 ! image/jpeg,width=3840,height=1080,framerate=60/1 ! jpegdec ! videoconvert ! video/x-raw,format=BGR ! appsink drop=true max-buffers=1 sync=false
+```
+
+如果设备打不开，先用 `v4l2-ctl --list-devices` 确认设备节点，再用 `v4l2-ctl -d /dev/video11 --list-formats-ext` 确认该设备支持目标 MJPEG 分辨率和帧率。
+
+## V4L2 实时 SGBM 视差显示
+
+`v4l2_sgbm_viewer` 将 V4L2 MJPEG 双目视频和 `StereoSGBM` 串成实时视差显示链路。它读取左右横向拼接帧，默认使用 `stereo-camchain.yaml` 做去畸变和极线校正，然后显示彩色视差图：
+
+```bash
+./build/v4l2_sgbm_viewer \
+  --device /dev/video11 \
+  --width 3840 \
+  --height 1080 \
+  --fps 60 \
+  --camchain stereo-camchain.yaml
+```
+
+窗口中按 `q` 或 `Esc` 退出。未传 `--camchain` 时默认读取 `stereo-camchain.yaml`，采集尺寸必须等于 camchain 单目宽度的 2 倍、高度一致。例如 `stereo-camchain.yaml` 的单目分辨率是 `1920x1080`，因此采集尺寸应为 `3840x1080`。
+
+实时程序复用批处理程序的 SGBM 调参选项，常用实时档示例：
+
+```bash
+./build/v4l2_sgbm_viewer \
+  --device /dev/video11 \
+  --width 3840 \
+  --height 1080 \
+  --fps 60 \
+  --camchain stereo-camchain.yaml \
+  --mode 3way \
+  --scale 0.25 \
+  --num-disparities 64 \
+  --block-size 5 \
+  --median-blur 0
+```
+
+内部处理流程为：
+
+```text
+V4L2 MJPEG -> BGR 拼接帧 -> 拆分左右图 -> 去畸变/极线校正 -> 灰度化 -> 缩放 -> StereoSGBM -> 彩色视差图
+```
+
+如果需要确认校正效果，先运行 `v4l2_mjpeg_viewer --camchain stereo-camchain.yaml` 查看校正后的左右拼接图；确认极线对齐后，再运行 `v4l2_sgbm_viewer` 观察实时视差。
+
 ## 基本运行
 
 ```bash

@@ -1,0 +1,66 @@
+#include "sgbm_app/realtime_sgbm_processor.hpp"
+
+#include <chrono>
+#include <stdexcept>
+#include <utility>
+
+#include <opencv2/imgproc.hpp>
+
+namespace sgbm_app {
+namespace {
+
+cv::Mat toGray8(const cv::Mat& image) {
+    if (image.empty()) {
+        throw std::runtime_error("stereo frame is empty");
+    }
+
+    cv::Mat gray;
+    if (image.channels() == 1) {
+        gray = image;
+    } else if (image.channels() == 3) {
+        cv::cvtColor(image, gray, cv::COLOR_BGR2GRAY);
+    } else if (image.channels() == 4) {
+        cv::cvtColor(image, gray, cv::COLOR_BGRA2GRAY);
+    } else {
+        throw std::runtime_error("unsupported channel count in stereo frame");
+    }
+
+    if (gray.depth() == CV_8U) {
+        return gray;
+    }
+
+    cv::Mat converted;
+    cv::normalize(gray, converted, 0, 255, cv::NORM_MINMAX, CV_8U);
+    return converted;
+}
+
+}  // namespace
+
+RealtimeStereoSgbmProcessor::RealtimeStereoSgbmProcessor(V4l2StereoRectifier rectifier,
+                                                         SgbmParameters parameters)
+    : rectifier_(std::move(rectifier)),
+      parameters_(std::move(parameters)) {
+    validateSgbmParameters(parameters_);
+    matcher_ = createMatcher(parameters_);
+}
+
+RealtimeSgbmResult RealtimeStereoSgbmProcessor::process(const cv::Mat& combined_frame) const {
+    const RectifiedStereoPair rectified = rectifier_.rectifyCombinedFrameToPair(combined_frame);
+    const cv::Mat left_gray = resizeByScale(toGray8(rectified.left), parameters_.scale);
+    const cv::Mat right_gray = resizeByScale(toGray8(rectified.right), parameters_.scale);
+
+    cv::Mat disparity;
+    const auto start = std::chrono::steady_clock::now();
+    matcher_->compute(left_gray, right_gray, disparity);
+    const auto stop = std::chrono::steady_clock::now();
+
+    const cv::Mat filtered = maybeMedianBlur(disparity, parameters_.median_blur);
+    const cv::Mat visualization =
+        makeDisparityVisualizationColor(filtered, parameters_.min_disparity);
+    const double elapsed =
+        std::chrono::duration<double, std::milli>(stop - start).count();
+
+    return {visualization, elapsed};
+}
+
+}  // namespace sgbm_app

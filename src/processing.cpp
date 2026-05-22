@@ -8,6 +8,50 @@
 
 namespace sgbm_app {
 
+SgbmParameters sgbmParametersFromOptions(const Options& options) {
+    SgbmParameters parameters;
+    parameters.mode = options.mode;
+    parameters.min_disparity = options.min_disparity;
+    parameters.num_disparities = options.num_disparities;
+    parameters.block_size = options.block_size;
+    parameters.p1 = options.p1;
+    parameters.p2 = options.p2;
+    parameters.uniqueness_ratio = options.uniqueness_ratio;
+    parameters.speckle_window_size = options.speckle_window_size;
+    parameters.speckle_range = options.speckle_range;
+    parameters.disp12_max_diff = options.disp12_max_diff;
+    parameters.pre_filter_cap = options.pre_filter_cap;
+    parameters.median_blur = options.median_blur;
+    parameters.scale = options.scale;
+    return parameters;
+}
+
+void validateSgbmParameters(const SgbmParameters& parameters) {
+    modeValue(parameters.mode);
+    if (parameters.num_disparities <= 0 || parameters.num_disparities % 16 != 0) {
+        throw std::runtime_error("--num-disparities must be a positive multiple of 16");
+    }
+    if (parameters.block_size < 3 || parameters.block_size % 2 == 0) {
+        throw std::runtime_error("--block-size must be odd and >= 3");
+    }
+    if (parameters.p1.has_value() && *parameters.p1 < 0) {
+        throw std::runtime_error("--p1 must be >= 0");
+    }
+    if (parameters.p2.has_value() && *parameters.p2 < 0) {
+        throw std::runtime_error("--p2 must be >= 0");
+    }
+    if (parameters.p1.has_value() && parameters.p2.has_value() && *parameters.p2 < *parameters.p1) {
+        throw std::runtime_error("--p2 should be greater than or equal to --p1");
+    }
+    if (parameters.median_blur != 0 &&
+        (parameters.median_blur < 3 || parameters.median_blur % 2 == 0)) {
+        throw std::runtime_error("--median-blur must be 0, or an odd value >= 3");
+    }
+    if (!std::isfinite(parameters.scale) || parameters.scale <= 0.0 || parameters.scale > 1.0) {
+        throw std::runtime_error("--scale must be > 0 and <= 1.0");
+    }
+}
+
 void rectifyStereoPair(const StereoCalibration& calibration,
                        const cv::Mat& left,
                        const cv::Mat& right,
@@ -72,21 +116,25 @@ cv::Mat makeSideBySideStereoPair(const cv::Mat& left, const cv::Mat& right) {
     return combined;
 }
 
-cv::Ptr<cv::StereoSGBM> createMatcher(const Options& options) {
-    const int p1 = options.p1.value_or(8 * options.block_size * options.block_size);
-    const int p2 = options.p2.value_or(32 * options.block_size * options.block_size);
+cv::Ptr<cv::StereoSGBM> createMatcher(const SgbmParameters& parameters) {
+    const int p1 = parameters.p1.value_or(8 * parameters.block_size * parameters.block_size);
+    const int p2 = parameters.p2.value_or(32 * parameters.block_size * parameters.block_size);
     return cv::StereoSGBM::create(
-        options.min_disparity,
-        options.num_disparities,
-        options.block_size,
+        parameters.min_disparity,
+        parameters.num_disparities,
+        parameters.block_size,
         p1,
         p2,
-        options.disp12_max_diff,
-        options.pre_filter_cap,
-        options.uniqueness_ratio,
-        options.speckle_window_size,
-        options.speckle_range,
-        modeValue(options.mode));
+        parameters.disp12_max_diff,
+        parameters.pre_filter_cap,
+        parameters.uniqueness_ratio,
+        parameters.speckle_window_size,
+        parameters.speckle_range,
+        modeValue(parameters.mode));
+}
+
+cv::Ptr<cv::StereoSGBM> createMatcher(const Options& options) {
+    return createMatcher(sgbmParametersFromOptions(options));
 }
 
 cv::Vec3b disparityColorForNormalizedValue(float value) {
