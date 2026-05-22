@@ -1,3 +1,8 @@
+/**
+ * @file pipeline.cpp
+ * @brief 批量双目处理管线实现。
+ */
+
 #include "sgbm_app/pipeline.hpp"
 
 #include "sgbm_app/camchain.hpp"

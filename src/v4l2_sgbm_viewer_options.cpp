@@ -1,3 +1,8 @@
+/**
+ * @file v4l2_sgbm_viewer_options.cpp
+ * @brief 实时 V4L2 StereoSGBM 查看器的命令行解析实现。
+ */
+
 #include "sgbm_app/v4l2_sgbm_viewer_options.hpp"
 
 #include <ostream>
@@ -6,6 +11,12 @@
 namespace sgbm_app {
 namespace {
 
+/**
+ * @brief 解析整数选项值。
+ * @param value 待解析文本。
+ * @param option_name 用于错误信息的选项名。
+ * @return 解析后的整数。
+ */
 int parseInteger(const std::string& value, const std::string& option_name) {
     std::size_t consumed = 0;
     int parsed = 0;
@@ -22,6 +33,12 @@ int parseInteger(const std::string& value, const std::string& option_name) {
     return parsed;
 }
 
+/**
+ * @brief 解析正整数选项值。
+ * @param value 待解析文本。
+ * @param option_name 用于错误信息的选项名。
+ * @return 解析后的正整数。
+ */
 int parsePositiveInteger(const std::string& value, const std::string& option_name) {
     const int parsed = parseInteger(value, option_name);
     if (parsed <= 0) {
@@ -30,6 +47,12 @@ int parsePositiveInteger(const std::string& value, const std::string& option_nam
     return parsed;
 }
 
+/**
+ * @brief 解析浮点选项值。
+ * @param value 待解析文本。
+ * @param option_name 用于错误信息的选项名。
+ * @return 解析后的浮点数。
+ */
 double parseFloatingPoint(const std::string& value, const std::string& option_name) {
     std::size_t consumed = 0;
     double parsed = 0.0;
@@ -45,6 +68,14 @@ double parseFloatingPoint(const std::string& value, const std::string& option_na
     return parsed;
 }
 
+/**
+ * @brief 获取某个选项的下一个命令行参数值。
+ * @param argc 参数个数。
+ * @param argv 参数数组。
+ * @param index 当前参数下标，会更新为已消费的值。
+ * @param option_name 用于错误信息的选项名。
+ * @return 下一个参数值。
+ */
 std::string requireValue(int argc, char** argv, int& index, const std::string& option_name) {
     if (index + 1 >= argc) {
         throw std::runtime_error("missing value for " + option_name);

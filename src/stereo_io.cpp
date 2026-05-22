@@ -1,3 +1,8 @@
+/**
+ * @file stereo_io.cpp
+ * @brief 双目图像发现、加载和输出辅助实现。
+ */
+
 #include "sgbm_app/stereo_io.hpp"
 
 #include <algorithm>

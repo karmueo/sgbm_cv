@@ -1,3 +1,8 @@
+/**
+ * @file v4l2_mjpeg_viewer.cpp
+ * @brief MJPEG V4L2 查看器应用程序入口。
+ */
+
 #include "sgbm_app/camchain.hpp"
 #include "sgbm_app/v4l2_stereo_rectifier.hpp"
 #include "sgbm_app/v4l2_viewer_options.hpp"
@@ -13,6 +18,12 @@
 
 namespace {
 
+/**
+ * @brief 调整显示窗口尺寸，使其适配屏幕。
+ * @param window_name OpenCV 窗口名。
+ * @param width 图像宽度。
+ * @param height 图像高度。
+ */
 void resizeWindowToFit(const std::string& window_name, int width, int height) {
     constexpr int max_width = 1920;
     constexpr int max_height = 1080;
@@ -26,6 +37,12 @@ void resizeWindowToFit(const std::string& window_name, int width, int height) {
 
 }  // namespace
 
+/**
+ * @brief MJPEG 查看器程序入口。
+ * @param argc 参数个数。
+ * @param argv 参数数组。
+ * @return 退出状态。
+ */
 int main(int argc, char** argv) {
     try {
         const sgbm_app::V4l2ViewerOptions options =

@@ -1,3 +1,8 @@
+/**
+ * @file realtime_sgbm_processor.cpp
+ * @brief V4L2 拼接帧的实时 StereoSGBM 处理实现。
+ */
+
 #include "sgbm_app/realtime_sgbm_processor.hpp"
 
 #include <chrono>
@@ -9,6 +14,11 @@
 namespace sgbm_app {
 namespace {
 
+/**
+ * @brief 将双目图像转换为 8 位灰度图。
+ * @param image 输入图像。
+ * @return 8 位灰度图。
+ */
 cv::Mat toGray8(const cv::Mat& image) {
     if (image.empty()) {
         throw std::runtime_error("stereo frame is empty");

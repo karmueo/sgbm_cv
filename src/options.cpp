@@ -1,3 +1,8 @@
+/**
+ * @file options.cpp
+ * @brief 批处理 StereoSGBM 的命令行解析实现。
+ */
+
 #include "sgbm_app/options.hpp"
 
 #include "sgbm_app/processing.hpp"

@@ -1,3 +1,8 @@
+/**
+ * @file v4l2_stereo_rectifier.cpp
+ * @brief V4L2 拼接双目帧的校正辅助实现。
+ */
+
 #include "sgbm_app/v4l2_stereo_rectifier.hpp"
 
 #include <stdexcept>

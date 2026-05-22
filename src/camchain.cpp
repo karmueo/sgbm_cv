@@ -1,3 +1,8 @@
+/**
+ * @file camchain.cpp
+ * @brief 双目标定文件的解析与校验辅助实现。
+ */
+
 #include "sgbm_app/camchain.hpp"
 
 #include <cmath>

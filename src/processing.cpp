@@ -1,3 +1,8 @@
+/**
+ * @file processing.cpp
+ * @brief StereoSGBM 参数转换和图像处理例程。
+ */
+
 #include "sgbm_app/processing.hpp"
 
 #include <algorithm>
