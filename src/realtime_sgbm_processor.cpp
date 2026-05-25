@@ -60,6 +60,15 @@ RealtimeStereoSgbmProcessor::RealtimeStereoSgbmProcessor(V4l2StereoRectifier rec
 }
 
 RealtimeSgbmResult RealtimeStereoSgbmProcessor::process(const cv::Mat& combined_frame) const {
+    const cv::Size combined_size = rectifier_.expectedCombinedFrameSize();
+    rectifier_.validateCombinedFrameSize(combined_frame.size());
+    const int single_width = combined_size.width / 2;
+    const int height = combined_size.height;
+    const cv::Mat raw_left =
+        combined_frame(cv::Rect(0, 0, single_width, height)).clone();
+    const cv::Mat raw_right =
+        combined_frame(cv::Rect(single_width, 0, single_width, height)).clone();
+
     const RectifiedStereoPair rectified = rectifier_.rectifyCombinedFrameToPair(combined_frame);
     const cv::Mat left_gray = resizeByScale(toGray8(rectified.left), parameters_.scale);
     const cv::Mat right_gray = resizeByScale(toGray8(rectified.right), parameters_.scale);
@@ -72,10 +81,16 @@ RealtimeSgbmResult RealtimeStereoSgbmProcessor::process(const cv::Mat& combined_
     const cv::Mat filtered = maybeMedianBlur(disparity, parameters_.median_blur);
     const cv::Mat visualization =
         makeDisparityVisualizationColor(filtered, parameters_.min_disparity);
+    const RectifiedStereoGeometry geometry = rectifier_.rectifiedGeometry();
+    const cv::Mat depth_millimeters =
+        makeDepthMapMillimeters(filtered,
+                                parameters_.min_disparity,
+                                geometry.focal_length_pixels * parameters_.scale,
+                                geometry.baseline_meters);
     const double elapsed =
         std::chrono::duration<double, std::milli>(stop - start).count();
 
-    return {visualization, elapsed};
+    return {raw_left, raw_right, filtered, visualization, depth_millimeters, elapsed};
 }
 
 }  // namespace sgbm_app

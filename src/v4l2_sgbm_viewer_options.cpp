@@ -143,6 +143,11 @@ V4l2SgbmViewerOptions parseV4l2SgbmViewerArgs(int argc, char** argv) {
             options.sgbm.median_blur = parseInteger(requireValue(argc, argv, i, arg), arg);
         } else if (arg == "--scale") {
             options.sgbm.scale = parseFloatingPoint(requireValue(argc, argv, i, arg), arg);
+        } else if (arg == "--save-dir") {
+            options.save_dir = requireValue(argc, argv, i, arg);
+            if (options.save_dir.empty()) {
+                throw std::runtime_error("--save-dir must not be empty");
+            }
         } else {
             throw std::runtime_error("unknown option: " + arg);
         }
@@ -167,6 +172,8 @@ void printV4l2SgbmViewerUsage(const char* program, std::ostream& os) {
        << "  --camchain PATH           Kalibr camchain YAML for stereo rectification "
           "(default: stereo-camchain.yaml)\n"
        << "  --window-name NAME        Display window title\n\n"
+       << "Output options:\n"
+       << "  --save-dir PATH           Directory for frames saved with the s key\n\n"
        << "SGBM options:\n"
        << "  --mode NAME               sgbm, 3way, hh, or hh4 (default: 3way)\n"
        << "  --min-disparity N         Minimum possible disparity (default: 0)\n"
@@ -185,6 +192,7 @@ void printV4l2SgbmViewerUsage(const char* program, std::ostream& os) {
           "(default: 0.25)\n"
        << "  -h, --help                Show this help text\n\n"
        << "Keys:\n"
+       << "  s                         Save current left, right, disparity, and depth images\n"
        << "  q or Esc                  Quit\n";
 }
 

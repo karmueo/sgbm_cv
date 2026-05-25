@@ -49,6 +49,22 @@ struct Options {
     double scale = 0.25;
     /** @brief 是否保存左右校正后的拼接图。 */
     bool save_rectified_pairs = false;
+    /** @brief 是否保存 ASCII PLY 点云。 */
+    bool save_point_clouds = false;
+    /** @brief 是否对视差图应用 WLS 滤波。 */
+    bool wls_filter = false;
+    /** @brief WLS 平滑强度。 */
+    double wls_lambda = 8000.0;
+    /** @brief WLS 颜色空间标准差。 */
+    double wls_sigma_color = 1.5;
+    /** @brief 点云最小深度，单位米。 */
+    double point_cloud_min_depth = 0.0;
+    /** @brief 点云最大深度，单位米。 */
+    double point_cloud_max_depth = 5.0;
+    /** @brief 点云边界裁剪宽度，单位像素。 */
+    int point_cloud_edge_margin = 2;
+    /** @brief 点云最小连通区域面积，单位像素，0 表示关闭。 */
+    int point_cloud_min_component_area = 64;
 };
 
 /**

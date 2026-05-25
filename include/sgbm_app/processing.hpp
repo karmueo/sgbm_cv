@@ -127,6 +127,18 @@ cv::Vec3b disparityColorForNormalizedValue(float value);
  */
 cv::Mat makeDisparityVisualizationColor(const cv::Mat& disparity, int min_disparity);
 /**
+ * @brief 将 SGBM 视差图转换为 16 位毫米深度图。
+ * @param disparity 原始 CV_16S 视差图，数值需除以 16 后才是真实视差。
+ * @param min_disparity 最小视差，小于等于该值的像素写为 0。
+ * @param focal_length_pixels 校正并缩放后的焦距，单位像素。
+ * @param baseline_meters 双目基线，单位米。
+ * @return 单通道 CV_16U 深度图，像素值单位为毫米。
+ */
+cv::Mat makeDepthMapMillimeters(const cv::Mat& disparity,
+                                int min_disparity,
+                                double focal_length_pixels,
+                                double baseline_meters);
+/**
  * @brief 对视差图应用可选的中值滤波。
  * @param disparity 视差图。
  * @param median_blur 核大小，0 表示禁用滤波。

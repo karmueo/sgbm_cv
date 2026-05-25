@@ -16,8 +16,16 @@ namespace sgbm_app {
  * @brief 实时 StereoSGBM 处理结果。
  */
 struct RealtimeSgbmResult {
+    /** @brief 当前拼接帧直接切分出的左原图。 */
+    cv::Mat raw_left;
+    /** @brief 当前拼接帧直接切分出的右原图。 */
+    cv::Mat raw_right;
+    /** @brief 最终过滤后的原始 SGBM 视差图。 */
+    cv::Mat disparity;
     /** @brief 视差可视化结果。 */
     cv::Mat visualization;
+    /** @brief 16 位毫米深度图。 */
+    cv::Mat depth_millimeters;
     /** @brief 计算耗时，单位毫秒。 */
     double compute_milliseconds = 0.0;
 };

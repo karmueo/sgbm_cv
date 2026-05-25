@@ -22,6 +22,16 @@ struct RectifiedStereoPair {
 };
 
 /**
+ * @brief 校正后双目几何参数。
+ */
+struct RectifiedStereoGeometry {
+    /** @brief 校正后左相机焦距，单位像素。 */
+    double focal_length_pixels = 0.0;
+    /** @brief 双目基线，单位米。 */
+    double baseline_meters = 0.0;
+};
+
+/**
  * @brief 对 V4L2 采集到的左右拼接双目帧进行校正。
  */
 class V4l2StereoRectifier {
@@ -54,6 +64,11 @@ public:
      * @return 校正后的拼接图。
      */
     cv::Mat rectifyCombinedFrame(const cv::Mat& combined_frame) const;
+    /**
+     * @brief 返回校正后双目几何参数。
+     * @return 校正几何参数。
+     */
+    RectifiedStereoGeometry rectifiedGeometry() const;
 
 private:
     /** @brief 单个相机的图像尺寸。 */
@@ -66,6 +81,8 @@ private:
     cv::Mat map_right_x_;
     /** @brief 右相机映射的 Y 坐标。 */
     cv::Mat map_right_y_;
+    /** @brief 校正后双目几何参数。 */
+    RectifiedStereoGeometry geometry_;
 };
 
 }  // namespace sgbm_app

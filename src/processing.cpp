@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 
 #include <opencv2/imgproc.hpp>
@@ -215,6 +216,47 @@ cv::Mat makeDisparityVisualizationColor(const cv::Mat& disparity, int min_dispar
     }
 
     return visualization;
+}
+
+cv::Mat makeDepthMapMillimeters(const cv::Mat& disparity,
+                                int min_disparity,
+                                double focal_length_pixels,
+                                double baseline_meters) {
+    if (disparity.type() != CV_16S) {
+        throw std::runtime_error("depth map disparity must be CV_16S");
+    }
+    if (!std::isfinite(focal_length_pixels) || focal_length_pixels <= 0.0) {
+        throw std::runtime_error("depth map focal length must be > 0");
+    }
+    if (!std::isfinite(baseline_meters) || baseline_meters <= 0.0) {
+        throw std::runtime_error("depth map baseline must be > 0");
+    }
+
+    cv::Mat depth(disparity.size(), CV_16U, cv::Scalar(0));
+    constexpr double disparity_scale = 1.0 / 16.0;
+    constexpr double meters_to_millimeters = 1000.0;
+    constexpr double max_depth_mm =
+        static_cast<double>(std::numeric_limits<unsigned short>::max());
+    for (int row = 0; row < disparity.rows; ++row) {
+        const short* disparity_row = disparity.ptr<short>(row);
+        unsigned short* depth_row = depth.ptr<unsigned short>(row);
+        for (int col = 0; col < disparity.cols; ++col) {
+            const double disparity_pixels =
+                static_cast<double>(disparity_row[col]) * disparity_scale;
+            if (disparity_pixels <= static_cast<double>(min_disparity)) {
+                continue;
+            }
+            const double depth_mm =
+                focal_length_pixels * baseline_meters / disparity_pixels *
+                meters_to_millimeters;
+            if (!std::isfinite(depth_mm) || depth_mm <= 0.0) {
+                continue;
+            }
+            depth_row[col] = static_cast<unsigned short>(
+                std::min(std::round(depth_mm), max_depth_mm));
+        }
+    }
+    return depth;
 }
 
 cv::Mat maybeMedianBlur(const cv::Mat& disparity, int median_blur) {

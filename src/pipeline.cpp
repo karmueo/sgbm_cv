@@ -6,6 +6,7 @@
 #include "sgbm_app/pipeline.hpp"
 
 #include "sgbm_app/camchain.hpp"
+#include "sgbm_app/point_cloud.hpp"
 #include "sgbm_app/processing.hpp"
 #include "sgbm_app/stereo_io.hpp"
 
@@ -14,6 +15,11 @@
 #include <iomanip>
 #include <numeric>
 #include <optional>
+#include <stdexcept>
+
+#ifdef SGBM_APP_HAS_XIMGPROC
+#include <opencv2/ximgproc/disparity_filter.hpp>
+#endif
 
 namespace sgbm_app {
 
@@ -32,6 +38,15 @@ void printTimingStats(const std::vector<double>& milliseconds, std::ostream& out
 }
 
 int StereoBatchProcessor::run(const Options& options, std::ostream& output) const {
+    if (options.save_point_clouds && options.camchain_path.empty()) {
+        throw std::runtime_error("--save-point-clouds requires --camchain");
+    }
+#ifndef SGBM_APP_HAS_XIMGPROC
+    if (options.wls_filter) {
+        throw std::runtime_error("--wls-filter requires OpenCV ximgproc support");
+    }
+#endif
+
     const std::vector<StereoPairPaths> pair_paths = discoverStereoPairs(options.input_dir);
     prepareOutputDirectory(options.output_dir);
     const std::vector<LoadedStereoPair> pairs = loadStereoPairs(pair_paths);
@@ -40,9 +55,28 @@ int StereoBatchProcessor::run(const Options& options, std::ostream& output) cons
     if (!options.camchain_path.empty()) {
         calibration = loadCamchain(options.camchain_path);
     }
+    std::optional<cv::Mat> reprojection;
+    if (options.save_point_clouds) {
+        reprojection = reprojectionMatrixForCalibration(*calibration, options.scale);
+    }
 
     const SgbmParameters sgbm_parameters = sgbmParametersFromOptions(options);
     cv::Ptr<cv::StereoSGBM> matcher = createMatcher(sgbm_parameters);
+#ifdef SGBM_APP_HAS_XIMGPROC
+    cv::Ptr<cv::StereoMatcher> right_matcher;
+    cv::Ptr<cv::ximgproc::DisparityWLSFilter> wls_filter;
+    if (options.wls_filter) {
+        right_matcher = cv::ximgproc::createRightMatcher(matcher);
+        wls_filter = cv::ximgproc::createDisparityWLSFilter(matcher);
+        wls_filter->setLambda(options.wls_lambda);
+        wls_filter->setSigmaColor(options.wls_sigma_color);
+    }
+#endif
+    PointCloudFilterOptions point_cloud_filter;
+    point_cloud_filter.min_depth = options.point_cloud_min_depth;
+    point_cloud_filter.max_depth = options.point_cloud_max_depth;
+    point_cloud_filter.edge_margin = options.point_cloud_edge_margin;
+    point_cloud_filter.min_component_area = options.point_cloud_min_component_area;
     std::vector<double> timings;
     timings.reserve(pairs.size());
 
@@ -78,6 +112,15 @@ int StereoBatchProcessor::run(const Options& options, std::ostream& output) cons
         cv::Mat disparity;
         const auto start = std::chrono::steady_clock::now();
         matcher->compute(left, right, disparity);
+#ifdef SGBM_APP_HAS_XIMGPROC
+        if (options.wls_filter) {
+            cv::Mat right_disparity;
+            right_matcher->compute(right, left, right_disparity);
+            cv::Mat filtered_disparity;
+            wls_filter->filter(disparity, left, filtered_disparity, right_disparity);
+            disparity = filtered_disparity;
+        }
+#endif
         const auto stop = std::chrono::steady_clock::now();
         const auto elapsed = std::chrono::duration<double, std::milli>(stop - start).count();
         timings.push_back(elapsed);
@@ -87,6 +130,12 @@ int StereoBatchProcessor::run(const Options& options, std::ostream& output) cons
             makeDisparityVisualizationColor(output_disparity, options.min_disparity);
         const fs::path output_path = outputPathForIndex(options.output_dir, pair.index);
         writeImageOrThrow(output_path.string(), visualization);
+        if (options.save_point_clouds) {
+            const fs::path point_cloud_path =
+                pointCloudOutputPathForIndex(options.output_dir, pair.index);
+            writePointCloudPly(point_cloud_path.string(), output_disparity, left, *reprojection,
+                               options.min_disparity, point_cloud_filter);
+        }
         output << "Processed:   " << pair.index << " -> " << output_path.string() << "\n";
     }
 
@@ -100,6 +149,13 @@ int StereoBatchProcessor::run(const Options& options, std::ostream& output) cons
            << "Scale:       scale=" << options.scale << "\n"
            << "Rectification: " << (options.camchain_path.empty() ? "disabled" : "enabled") << "\n"
            << "Rectified pairs: " << (options.save_rectified_pairs ? "saved" : "not saved") << "\n"
+           << "Point clouds: " << (options.save_point_clouds ? "saved" : "not saved") << "\n"
+           << "WLS filter:  " << (options.wls_filter ? "enabled" : "disabled") << "\n"
+           << "Point cloud min depth: " << options.point_cloud_min_depth << " m\n"
+           << "Point cloud max depth: " << options.point_cloud_max_depth << " m\n"
+           << "Point cloud edge margin: " << options.point_cloud_edge_margin << " px\n"
+           << "Point cloud min component area: "
+           << options.point_cloud_min_component_area << " px\n"
            << "Mode:        mode=" << options.mode << "\n"
            << "SGBM params: minDisparity=" << options.min_disparity
            << ", numDisparities=" << options.num_disparities

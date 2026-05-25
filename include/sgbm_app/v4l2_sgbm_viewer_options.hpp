@@ -9,6 +9,7 @@
 #include "sgbm_app/v4l2_viewer_options.hpp"
 
 #include <iosfwd>
+#include <string>
 
 namespace sgbm_app {
 
@@ -20,6 +21,8 @@ struct V4l2SgbmViewerOptions {
     V4l2ViewerOptions capture;
     /** @brief SGBM 相关选项。 */
     SgbmParameters sgbm;
+    /** @brief 按键保存输出目录，空字符串表示禁用保存。 */
+    std::string save_dir;
     /** @brief 是否只显示帮助。 */
     bool show_help = false;
 };

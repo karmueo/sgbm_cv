@@ -47,6 +47,21 @@ Examples/stereo
 - C++17 编译器
 - OpenCV，至少需要 `core`、`imgcodecs`、`imgproc`、`calib3d`
 
+如果需要使用 `--wls-filter`，还需要安装 OpenCV contrib 中的 `ximgproc` 模块。Ubuntu / Armbian 可使用：
+
+```bash
+sudo apt update
+sudo apt install libopencv-contrib-dev
+```
+
+安装后可用下面的命令确认当前 OpenCV 是否包含 `ximgproc`：
+
+```bash
+pkg-config --libs opencv4 | tr ' ' '\n' | grep ximgproc
+```
+
+点云输出不需要额外安装 PCL、Open3D 或其他点云库；程序使用现有 OpenCV `calib3d` 能力生成通用 ASCII PLY 文件。若要查看 `point_cloud_<index>.ply`，可使用 CloudCompare、MeshLab 或 Open3D 等外部工具，这些工具不是编译本项目的必需依赖。
+
 编译命令：
 
 ```bash
@@ -171,7 +186,7 @@ v4l2src device=/dev/video11 ! image/jpeg,width=3840,height=1080,framerate=60/1 !
   --camchain stereo-camchain.yaml
 ```
 
-窗口中按 `q` 或 `Esc` 退出。未传 `--camchain` 时默认读取 `stereo-camchain.yaml`，采集尺寸必须等于 camchain 单目宽度的 2 倍、高度一致。例如 `stereo-camchain.yaml` 的单目分辨率是 `1920x1080`，因此采集尺寸应为 `3840x1080`。
+窗口中按 `q` 或 `Esc` 退出。传入 `--save-dir` 后，按 `s` 可保存当前帧；未启用保存目录时按 `s` 只会在终端提示保存未启用。未传 `--camchain` 时默认读取 `stereo-camchain.yaml`，采集尺寸必须等于 camchain 单目宽度的 2 倍、高度一致。例如 `stereo-camchain.yaml` 的单目分辨率是 `1920x1080`，因此采集尺寸应为 `3840x1080`。
 
 实时程序内部同样使用 OpenCV GStreamer 后端，采集管线和 `v4l2_mjpeg_viewer` 一致：
 
@@ -189,6 +204,7 @@ v4l2src device=/dev/video11 ! image/jpeg,width=3840,height=1080,framerate=60/1 !
 | `--fps N` | `60` | 采集帧率，写入 GStreamer caps 为 `N/1`。 |
 | `--camchain PATH` | `stereo-camchain.yaml` | Kalibr camchain 标定文件路径，用于去畸变和极线校正。 |
 | `--window-name NAME` | `V4L2 SGBM Viewer` | 显示窗口标题。 |
+| `--save-dir PATH` | 关闭 | 按 `s` 时保存当前帧输出到该目录。 |
 | `--mode NAME` | `3way` | SGBM 模式，可选 `sgbm`、`3way`、`hh`、`hh4`。 |
 | `--min-disparity N` | `0` | 最小视差。 |
 | `--num-disparities N` | `64` | 视差搜索范围，必须是 16 的正整数倍。 |
@@ -213,6 +229,7 @@ v4l2src device=/dev/video11 ! image/jpeg,width=3840,height=1080,framerate=60/1 !
   --height 1080 \
   --fps 60 \
   --camchain stereo-camchain.yaml \
+  --save-dir build/v4l2-captures \
   --mode 3way \
   --scale 0.25 \
   --num-disparities 64 \
@@ -225,6 +242,17 @@ v4l2src device=/dev/video11 ! image/jpeg,width=3840,height=1080,framerate=60/1 !
 ```text
 V4L2 MJPEG -> BGR 拼接帧 -> 拆分左右图 -> 去畸变/极线校正 -> 灰度化 -> 缩放 -> StereoSGBM -> 彩色视差图
 ```
+
+启用 `--save-dir` 后，每次按 `s` 会按递增序号保存当前帧：
+
+| 文件 | 内容 |
+| --- | --- |
+| `left_000001.png` | 从当前 V4L2 拼接帧直接切分出的左原始 BGR 图，未校正、未缩放。 |
+| `right_000001.png` | 从当前 V4L2 拼接帧直接切分出的右原始 BGR 图，未校正、未缩放。 |
+| `disparity_000001.png` | 与窗口显示一致的彩色 8-bit 视差图。 |
+| `depth_000001.png` | 单通道 16-bit 深度图，像素值单位为毫米，无效深度写为 `0`。 |
+
+保存序号从 `000001` 开始随按键递增。程序启动时会自动创建 `--save-dir` 指定目录；如果路径已存在但不是目录，程序会报错退出。
 
 如果需要确认校正效果，先运行 `v4l2_mjpeg_viewer --camchain stereo-camchain.yaml` 查看校正后的左右拼接图；确认极线对齐后，再运行 `v4l2_sgbm_viewer` 观察实时视差。
 
@@ -249,6 +277,7 @@ V4L2 MJPEG -> BGR 拼接帧 -> 拆分左右图 -> 去畸变/极线校正 -> 灰�
 - 最小/最大耗时
 - 输出目录中的彩色 8-bit 视差图，例如 `disparity_0000.png`
 - 若启用 `--save-rectified-pairs`，额外输出 `rectified_pair_<index>.png`，左半边为校正后的左图，右半边为校正后的右图
+- 若启用 `--save-point-clouds`，额外输出 `point_cloud_<index>.ply`，格式为 ASCII PLY 点云
 
 ## 完整示例
 
@@ -268,7 +297,15 @@ V4L2 MJPEG -> BGR 拼接帧 -> 拆分左右图 -> 去畸变/极线校正 -> 灰�
   --disp12-max-diff 1 \
   --median-blur 3 \
   --scale 0.25 \
-  --save-rectified-pairs
+  --save-rectified-pairs \
+  --save-point-clouds \
+  --wls-filter \
+  --wls-lambda 8000 \
+  --wls-sigma-color 1.5 \
+  --point-cloud-min-depth 0 \
+  --point-cloud-max-depth 5 \
+  --point-cloud-edge-margin 2 \
+  --point-cloud-min-component-area 64
 ```
 
 ## 参数说明
@@ -292,6 +329,14 @@ V4L2 MJPEG -> BGR 拼接帧 -> 拆分左右图 -> 去畸变/极线校正 -> 灰�
 | `--median-blur N` | `0` | 对最终视差图做中值滤波。`0` 关闭；启用时必须是大于等于 3 的奇数。 |
 | `--scale FLOAT` | `0.25` | 对参与 SGBM 的左右图做等比缩放。若启用 `--camchain`，缩放发生在校正之后。取值范围为 `> 0` 且 `<= 1.0`。默认会把 `1920x1080` 缩到 `480x270`。 |
 | `--save-rectified-pairs` | 关闭 | 保存校正后的左右图拼接结果，文件名为 `rectified_pair_<index>.png`，左半边是左图，右半边是右图。保存发生在 `--scale` 缩放之前。未启用 `--camchain` 时保存原始左右图拼接结果。 |
+| `--save-point-clouds` | 关闭 | 保存 ASCII PLY 点云，文件名为 `point_cloud_<index>.ply`。必须同时传入 `--camchain`，点云基于当前 `--scale` 后的原始 SGBM 视差生成，颜色来自缩放后的左图灰度。 |
+| `--wls-filter` | 关闭 | 使用 OpenCV `ximgproc` 的 WLS 滤波优化视差图。构建环境没有 `opencv_contrib` / `ximgproc` 时启用会报错。 |
+| `--wls-lambda FLOAT` | `8000` | WLS 平滑强度，值越大越平滑。 |
+| `--wls-sigma-color FLOAT` | `1.5` | WLS 颜色边缘保持强度。 |
+| `--point-cloud-min-depth FLOAT` | `0.0` | 点云最小保留深度，单位米。小于该深度的近处异常点会被过滤。 |
+| `--point-cloud-max-depth FLOAT` | `5.0` | 点云最大保留深度，单位米。超过该深度的点会被过滤，用于去除小视差造成的远距离射线状离群点。 |
+| `--point-cloud-edge-margin N` | `2` | 写出 PLY 前丢弃图像边界 `N` 像素，减少校正边缘和匹配搜索边界伪点。 |
+| `--point-cloud-min-component-area N` | `64` | 写出 PLY 前丢弃小于 `N` 像素的有效视差连通区域，设为 `0` 可关闭。 |
 | `--help` | - | 打印帮助信息。 |
 
 ## SGBM 模式选择
@@ -313,6 +358,13 @@ build/disparities/disparity_0001.png
 build/disparities/disparity_kitti.png
 ```
 
+启用点云输出时，程序会额外生成：
+
+```text
+build/disparities/point_cloud_0000.ply
+build/disparities/point_cloud_0001.ply
+```
+
 颜色含义：
 
 | 颜色 | 视差值 | 距离含义 |
@@ -323,13 +375,54 @@ build/disparities/disparity_kitti.png
 | 红色 | 大，接近最大值 | 视差大，物体距离近 |
 | 纯黑色 | 无效值 | 匹配失败或被遮挡区域 |
 
-如果要做深度计算，需要改代码保存 OpenCV 原始 `CV_16S` 视差图，并使用除以 16 后的真实视差值：
+彩色 PNG 只适合可视化，不能直接用于深度计算。做深度或点云时应使用 OpenCV 原始 `CV_16S` 视差图，并使用除以 16 后的真实视差值：
 
 ```text
 depth = fx * baseline / disparity
 ```
 
 其中 `fx` 是左相机焦距，`baseline` 是双目基线长度，`disparity` 必须使用除以 16 后的真实视差值。
+
+如果需要直接查看三维结果，可以传入 `--save-point-clouds`。点云使用 SGBM 原始视差除以 16 后的真实视差值和 camchain 生成的重投影矩阵，不会从彩色 PNG 反推深度：
+
+```bash
+./build/stereo_sgbm_3way \
+  --input Examples/stereo \
+  --camchain stereo-camchain.yaml \
+  --output build/disparities \
+  --scale 0.25 \
+  --save-point-clouds \
+  --point-cloud-max-depth 5
+```
+
+生成的 PLY 是 ASCII 文本格式，每个有效点包含 `x y z red green blue`。其中颜色来自缩放后左图灰度值复制到 RGB 三通道；无效视差、非有限坐标、`z <= 0` 以及超过 `--point-cloud-max-depth` 的点不会写入文件。若点云出现向远处汇聚的射线状离群点，通常是小视差被重投影到极远处，可降低 `--point-cloud-max-depth` 或调高 SGBM 匹配质量。
+
+点云默认还会裁掉图像边界 2 像素，并丢弃小于 64 像素的小连通有效区域。离线实拍图片噪声较大时，建议先保存 `--save-rectified-pairs` 检查左右图极线是否对齐，再从下面这组偏保守参数开始调：
+
+```bash
+./build/stereo_sgbm_3way \
+  --input Examples/new \
+  --camchain stereo-camchain.yaml \
+  --output build/disparities-clean \
+  --mode 3way \
+  --scale 0.5 \
+  --num-disparities 128 \
+  --block-size 7 \
+  --uniqueness-ratio 15 \
+  --speckle-window-size 200 \
+  --speckle-range 1 \
+  --disp12-max-diff 1 \
+  --median-blur 3 \
+  --save-rectified-pairs \
+  --save-point-clouds \
+  --wls-filter \
+  --point-cloud-min-depth 0.2 \
+  --point-cloud-max-depth 5 \
+  --point-cloud-edge-margin 4 \
+  --point-cloud-min-component-area 128
+```
+
+如果构建环境没有 OpenCV `ximgproc`，去掉 `--wls-filter` 及 WLS 参数即可；其他点云过滤仍然可用。
 
 ## 调参建议
 

@@ -6,13 +6,17 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-find_package(OpenCV REQUIRED COMPONENTS core imgcodecs imgproc calib3d highgui videoio)
+find_package(OpenCV REQUIRED
+    COMPONENTS core imgcodecs imgproc calib3d highgui videoio
+    OPTIONAL_COMPONENTS ximgproc
+)
 
 add_library(stereo_sgbm_core STATIC
     src/options.cpp
     src/stereo_io.cpp
     src/camchain.cpp
     src/processing.cpp
+    src/point_cloud.cpp
     src/pipeline.cpp
 )
 
@@ -22,6 +26,10 @@ target_include_directories(stereo_sgbm_core
 )
 
 target_link_libraries(stereo_sgbm_core PUBLIC ${OpenCV_LIBS})
+
+if(OpenCV_ximgproc_FOUND)
+    target_compile_definitions(stereo_sgbm_core PUBLIC SGBM_APP_HAS_XIMGPROC=1)
+endif()
 
 add_library(v4l2_viewer_support STATIC
     src/realtime_sgbm_processor.cpp
@@ -136,6 +144,20 @@ if(BUILD_TESTING)
         COMMAND /usr/bin/env bash -c
             "outdir=\"${CMAKE_CURRENT_BINARY_DIR}/batch_rectified_pairs\"; rm -rf \"$outdir\"; output=\"$(${CMAKE_CURRENT_BINARY_DIR}/stereo_sgbm_3way --input ${CMAKE_CURRENT_SOURCE_DIR}/Examples/stereo --camchain ${CMAKE_CURRENT_SOURCE_DIR}/stereo-camchain.yaml --output \"$outdir\" --scale 0.25 --save-rectified-pairs 2>&1)\"; status=$?; test $status -eq 0 && printf '%s\n' \"$output\" | grep -q 'Rectified pairs: saved' && test -f \"$outdir/rectified_pair_0000.png\" && python3 - \"$outdir/rectified_pair_0000.png\" <<'PY'\nimport cv2\nimport sys\nimage = cv2.imread(sys.argv[1], cv2.IMREAD_UNCHANGED)\nassert image is not None\nassert image.ndim == 2, image.shape\nassert image.shape == (1080, 3840), image.shape\nPY"
     )
+
+    add_test(
+        NAME stereo_sgbm_save_point_clouds_smoke
+        COMMAND /usr/bin/env bash -c
+            "indir=\"${CMAKE_CURRENT_BINARY_DIR}/point_cloud_input\"; outdir=\"${CMAKE_CURRENT_BINARY_DIR}/batch_point_clouds\"; rm -rf \"$indir\" \"$outdir\"; mkdir -p \"$indir\"; cp ${CMAKE_CURRENT_SOURCE_DIR}/Examples/stereo/left_0000.png \"$indir/left_0000.png\"; cp ${CMAKE_CURRENT_SOURCE_DIR}/Examples/stereo/right_0000.png \"$indir/right_0000.png\"; output=\"$(${CMAKE_CURRENT_BINARY_DIR}/stereo_sgbm_3way --input \"$indir\" --camchain ${CMAKE_CURRENT_SOURCE_DIR}/stereo-camchain.yaml --output \"$outdir\" --scale 0.25 --save-point-clouds --point-cloud-max-depth 5 2>&1)\"; status=$?; test $status -eq 0 && printf '%s\n' \"$output\" | grep -q 'Point clouds: saved' && printf '%s\n' \"$output\" | grep -q 'Point cloud max depth: 5' && test -f \"$outdir/point_cloud_0000.ply\" && python3 - \"$outdir/point_cloud_0000.ply\" <<'PY'\nimport sys\npath = sys.argv[1]\nwith open(path, 'r', encoding='utf-8') as f:\n    header = []\n    for line in f:\n        header.append(line)\n        if line == 'end_header\\n':\n            break\n    assert header[0] == 'ply\\n'\n    assert header[1] == 'format ascii 1.0\\n'\n    vertex_line = next(line for line in header if line.startswith('element vertex '))\n    vertex_count = int(vertex_line.split()[-1])\n    assert vertex_count > 0\n    assert 'property uchar red\\n' in header\n    seen = 0\n    for line in f:\n        z = float(line.split()[2])\n        assert 0.0 < z <= 5.0, z\n        seen += 1\n    assert seen == vertex_count\nPY"
+    )
+
+    if(OpenCV_ximgproc_FOUND)
+        add_test(
+            NAME stereo_sgbm_wls_point_clouds_smoke
+            COMMAND /usr/bin/env bash -c
+                "indir=\"${CMAKE_CURRENT_BINARY_DIR}/wls_point_cloud_input\"; outdir=\"${CMAKE_CURRENT_BINARY_DIR}/batch_wls_point_clouds\"; rm -rf \"$indir\" \"$outdir\"; mkdir -p \"$indir\"; cp ${CMAKE_CURRENT_SOURCE_DIR}/Examples/stereo/left_0000.png \"$indir/left_0000.png\"; cp ${CMAKE_CURRENT_SOURCE_DIR}/Examples/stereo/right_0000.png \"$indir/right_0000.png\"; output=\"$(${CMAKE_CURRENT_BINARY_DIR}/stereo_sgbm_3way --input \"$indir\" --camchain ${CMAKE_CURRENT_SOURCE_DIR}/stereo-camchain.yaml --output \"$outdir\" --scale 0.25 --save-point-clouds --wls-filter --wls-lambda 8000 --wls-sigma-color 1.5 2>&1)\"; status=$?; test $status -eq 0 && printf '%s\n' \"$output\" | grep -q 'WLS filter:  enabled' && test -f \"$outdir/point_cloud_0000.ply\""
+        )
+    endif()
 
     add_test(
         NAME stereo_sgbm_camchain_missing_file_fails

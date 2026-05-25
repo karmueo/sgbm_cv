@@ -39,6 +39,14 @@ void printUsage(const char* program, std::ostream& output) {
         << "  --median-blur N          Optional median blur kernel, odd >= 3; 0 disables (default: 0)\n"
         << "  --scale FLOAT            Uniform image scale, > 0 and <= 1.0 (default: 0.25)\n"
         << "  --save-rectified-pairs   Save left/right rectified pair images side by side\n"
+        << "  --save-point-clouds      Save ASCII PLY point clouds using --camchain calibration\n"
+        << "  --wls-filter             Apply optional ximgproc WLS disparity filtering\n"
+        << "  --wls-lambda FLOAT       WLS smoothness strength (default: 8000)\n"
+        << "  --wls-sigma-color FLOAT  WLS color sigma (default: 1.5)\n"
+        << "  --point-cloud-min-depth FLOAT  Minimum point cloud depth in meters (default: 0.0)\n"
+        << "  --point-cloud-max-depth FLOAT  Maximum point cloud depth in meters (default: 5.0)\n"
+        << "  --point-cloud-edge-margin N  Pixel border to discard before PLY output (default: 2)\n"
+        << "  --point-cloud-min-component-area N  Minimum valid region size; 0 disables (default: 64)\n"
         << "  --help                   Show this message\n";
 }
 
@@ -148,6 +156,34 @@ Options parseArgs(int argc, char** argv) {
             }
         } else if (key == "--save-rectified-pairs") {
             options.save_rectified_pairs = true;
+        } else if (key == "--save-point-clouds") {
+            options.save_point_clouds = true;
+        } else if (key == "--wls-filter") {
+            options.wls_filter = true;
+        } else if (key == "--wls-lambda") {
+            if (!parseDouble(requireValue(key), options.wls_lambda)) {
+                throw std::runtime_error("invalid floating-point value for " + key);
+            }
+        } else if (key == "--wls-sigma-color") {
+            if (!parseDouble(requireValue(key), options.wls_sigma_color)) {
+                throw std::runtime_error("invalid floating-point value for " + key);
+            }
+        } else if (key == "--point-cloud-min-depth") {
+            if (!parseDouble(requireValue(key), options.point_cloud_min_depth)) {
+                throw std::runtime_error("invalid floating-point value for " + key);
+            }
+        } else if (key == "--point-cloud-max-depth") {
+            if (!parseDouble(requireValue(key), options.point_cloud_max_depth)) {
+                throw std::runtime_error("invalid floating-point value for " + key);
+            }
+        } else if (key == "--point-cloud-edge-margin") {
+            if (!parseInt(requireValue(key), options.point_cloud_edge_margin)) {
+                throw std::runtime_error("invalid integer for " + key);
+            }
+        } else if (key == "--point-cloud-min-component-area") {
+            if (!parseInt(requireValue(key), options.point_cloud_min_component_area)) {
+                throw std::runtime_error("invalid integer for " + key);
+            }
         } else {
             throw std::runtime_error("unknown option: " + key);
         }
@@ -173,6 +209,33 @@ int modeValue(const std::string& mode) {
 
 void validateOptions(const Options& options) {
     validateSgbmParameters(sgbmParametersFromOptions(options));
+#ifndef SGBM_APP_HAS_XIMGPROC
+    if (options.wls_filter) {
+        throw std::runtime_error("--wls-filter requires OpenCV ximgproc support");
+    }
+#endif
+    if (!std::isfinite(options.wls_lambda) || options.wls_lambda <= 0.0) {
+        throw std::runtime_error("--wls-lambda must be > 0");
+    }
+    if (!std::isfinite(options.wls_sigma_color) || options.wls_sigma_color <= 0.0) {
+        throw std::runtime_error("--wls-sigma-color must be > 0");
+    }
+    if (!std::isfinite(options.point_cloud_min_depth) ||
+        options.point_cloud_min_depth < 0.0) {
+        throw std::runtime_error("--point-cloud-min-depth must be >= 0");
+    }
+    if (!std::isfinite(options.point_cloud_max_depth) || options.point_cloud_max_depth <= 0.0) {
+        throw std::runtime_error("--point-cloud-max-depth must be > 0");
+    }
+    if (options.point_cloud_min_depth > options.point_cloud_max_depth) {
+        throw std::runtime_error("--point-cloud-min-depth must be <= --point-cloud-max-depth");
+    }
+    if (options.point_cloud_edge_margin < 0) {
+        throw std::runtime_error("--point-cloud-edge-margin must be >= 0");
+    }
+    if (options.point_cloud_min_component_area < 0) {
+        throw std::runtime_error("--point-cloud-min-component-area must be >= 0");
+    }
 }
 
 }  // namespace sgbm_app

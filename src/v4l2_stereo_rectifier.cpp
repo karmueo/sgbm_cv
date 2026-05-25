@@ -5,6 +5,7 @@
 
 #include "sgbm_app/v4l2_stereo_rectifier.hpp"
 
+#include <cmath>
 #include <stdexcept>
 
 #include <opencv2/calib3d.hpp>
@@ -41,6 +42,16 @@ V4l2StereoRectifier::V4l2StereoRectifier(const StereoCalibration& calibration)
                       cv::CALIB_ZERO_DISPARITY,
                       -1.0,
                       single_camera_size_);
+
+    const double focal_length = proj_left.at<double>(0, 0);
+    if (!std::isfinite(focal_length) || focal_length <= 0.0) {
+        throw std::runtime_error("rectified focal length must be positive");
+    }
+    geometry_.focal_length_pixels = focal_length;
+    geometry_.baseline_meters = std::abs(proj_right.at<double>(0, 3) / focal_length);
+    if (!std::isfinite(geometry_.baseline_meters) || geometry_.baseline_meters <= 0.0) {
+        throw std::runtime_error("rectified stereo baseline must be positive");
+    }
 
     cv::initUndistortRectifyMap(camera_matrix_left, dist_left, rect_left, proj_left,
                                 single_camera_size_, CV_16SC2, map_left_x_, map_left_y_);
@@ -81,6 +92,10 @@ cv::Mat V4l2StereoRectifier::rectifyCombinedFrame(const cv::Mat& combined_frame)
     cv::Mat combined_rectified;
     cv::hconcat(pair.left, pair.right, combined_rectified);
     return combined_rectified;
+}
+
+RectifiedStereoGeometry V4l2StereoRectifier::rectifiedGeometry() const {
+    return geometry_;
 }
 
 }  // namespace sgbm_app

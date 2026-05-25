@@ -13,6 +13,7 @@
 #include "sgbm_app/camchain.hpp"
 #include "sgbm_app/options.hpp"
 #include "sgbm_app/pipeline.hpp"
+#include "sgbm_app/point_cloud.hpp"
 #include "sgbm_app/processing.hpp"
 #include "sgbm_app/realtime_sgbm_processor.hpp"
 #include "sgbm_app/stereo_io.hpp"
@@ -26,10 +27,18 @@ void expectThrowsWith(const std::string& expected, const std::function<void()>& 
     try {
         action();
     } catch (const std::exception& error) {
-        assert(std::string(error.what()).find(expected) != std::string::npos);
+        if (std::string(error.what()).find(expected) == std::string::npos) {
+            throw std::runtime_error("unexpected exception text: " + std::string(error.what()));
+        }
         return;
     }
-    assert(false && "expected exception was not thrown");
+    throw std::runtime_error("expected exception was not thrown: " + expected);
+}
+
+void require(bool condition, const std::string& message) {
+    if (!condition) {
+        throw std::runtime_error(message);
+    }
 }
 
 std::filesystem::path makeTempDir(const std::string& name) {
@@ -49,12 +58,97 @@ void testOptionsDefaultsAndValidation() {
     assert(options.num_disparities == 64);
     assert(options.block_size == 5);
     assert(options.scale == 0.25);
+    require(!options.wls_filter, "WLS filter should be disabled by default");
+    require(options.wls_lambda == 8000.0, "default WLS lambda should be 8000");
+    require(options.wls_sigma_color == 1.5, "default WLS sigma color should be 1.5");
+    require(!options.save_point_clouds, "point cloud output should be disabled by default");
+    require(options.point_cloud_min_depth == 0.0, "default point cloud min depth should be 0m");
+    require(options.point_cloud_max_depth == 5.0, "default point cloud max depth should be 5m");
+    require(options.point_cloud_edge_margin == 2, "default point cloud edge margin should be 2");
+    require(options.point_cloud_min_component_area == 64,
+            "default point cloud component threshold should be 64");
     sgbm_app::validateOptions(options);
 
     options.scale = 0.0;
     expectThrowsWith("--scale must be > 0 and <= 1.0", [&] {
         sgbm_app::validateOptions(options);
     });
+
+    options.scale = 0.25;
+    options.point_cloud_max_depth = 0.0;
+    expectThrowsWith("--point-cloud-max-depth must be > 0", [&] {
+        sgbm_app::validateOptions(options);
+    });
+
+    options.point_cloud_max_depth = 5.0;
+    options.point_cloud_min_depth = -1.0;
+    expectThrowsWith("--point-cloud-min-depth must be >= 0", [&] {
+        sgbm_app::validateOptions(options);
+    });
+
+    options.point_cloud_min_depth = 6.0;
+    expectThrowsWith("--point-cloud-min-depth must be <= --point-cloud-max-depth", [&] {
+        sgbm_app::validateOptions(options);
+    });
+
+    options.point_cloud_min_depth = 0.0;
+    options.point_cloud_edge_margin = -1;
+    expectThrowsWith("--point-cloud-edge-margin must be >= 0", [&] {
+        sgbm_app::validateOptions(options);
+    });
+
+    options.point_cloud_edge_margin = 2;
+    options.point_cloud_min_component_area = -1;
+    expectThrowsWith("--point-cloud-min-component-area must be >= 0", [&] {
+        sgbm_app::validateOptions(options);
+    });
+
+    options.point_cloud_min_component_area = 64;
+    options.wls_lambda = 0.0;
+    expectThrowsWith("--wls-lambda must be > 0", [&] {
+        sgbm_app::validateOptions(options);
+    });
+
+    options.wls_lambda = 8000.0;
+    options.wls_sigma_color = 0.0;
+    expectThrowsWith("--wls-sigma-color must be > 0", [&] {
+        sgbm_app::validateOptions(options);
+    });
+}
+
+void testParseArgsEnablesPointCloudOutput() {
+    const char* argv[] = {"stereo_sgbm_3way", "--save-point-clouds",
+                          "--point-cloud-max-depth", "3.5"};
+    const sgbm_app::Options options = sgbm_app::parseArgs(4, const_cast<char**>(argv));
+
+    require(options.save_point_clouds, "point cloud output should be enabled");
+    require(options.point_cloud_max_depth == 3.5, "point cloud max depth should parse");
+}
+
+void testParseArgsPointCloudFilteringAndWlsOptions() {
+    const char* argv[] = {
+        "stereo_sgbm_3way",
+        "--save-point-clouds",
+        "--point-cloud-min-depth", "0.25",
+        "--point-cloud-max-depth", "4.0",
+        "--point-cloud-edge-margin", "3",
+        "--point-cloud-min-component-area", "128",
+        "--wls-filter",
+        "--wls-lambda", "9000",
+        "--wls-sigma-color", "2.0"};
+    const sgbm_app::Options options =
+        sgbm_app::parseArgs(static_cast<int>(sizeof(argv) / sizeof(argv[0])),
+                            const_cast<char**>(argv));
+
+    require(options.save_point_clouds, "point cloud output should be enabled");
+    require(options.point_cloud_min_depth == 0.25, "point cloud min depth should parse");
+    require(options.point_cloud_max_depth == 4.0, "point cloud max depth should parse");
+    require(options.point_cloud_edge_margin == 3, "point cloud edge margin should parse");
+    require(options.point_cloud_min_component_area == 128,
+            "point cloud component threshold should parse");
+    require(options.wls_filter, "WLS filter should be enabled");
+    require(options.wls_lambda == 9000.0, "WLS lambda should parse");
+    require(options.wls_sigma_color == 2.0, "WLS sigma color should parse");
 }
 
 void testParseArgsRejectsInvalidInteger() {
@@ -180,6 +274,24 @@ void testDisparityVisualization() {
     });
 }
 
+void testDepthMapMillimetersConvertsValidDisparity() {
+    cv::Mat disparity(1, 4, CV_16S);
+    disparity.at<short>(0, 0) = -16;
+    disparity.at<short>(0, 1) = 0;
+    disparity.at<short>(0, 2) = 32;
+    disparity.at<short>(0, 3) = 64;
+
+    const cv::Mat depth =
+        sgbm_app::makeDepthMapMillimeters(disparity, 0, 100.0, 0.1);
+
+    assert(depth.type() == CV_16U);
+    assert(depth.size() == disparity.size());
+    assert(depth.at<unsigned short>(0, 0) == 0);
+    assert(depth.at<unsigned short>(0, 1) == 0);
+    assert(depth.at<unsigned short>(0, 2) == 5000);
+    assert(depth.at<unsigned short>(0, 3) == 2500);
+}
+
 void testValidateSgbmImageGeometryRejectsTooWideDisparitySearch() {
     sgbm_app::SgbmParameters parameters;
     parameters.min_disparity = 0;
@@ -198,8 +310,8 @@ void testBatchProcessorRejectsTooWideDisparityBeforeWritingOutput() {
     const auto output = root / "output";
     cv::Mat left(190, 216, CV_8UC1, cv::Scalar(128));
     cv::Mat right(190, 216, CV_8UC1, cv::Scalar(128));
-    assert(cv::imwrite((root / "left.png").string(), left));
-    assert(cv::imwrite((root / "right.png").string(), right));
+    require(cv::imwrite((root / "left.png").string(), left), "failed to write test left image");
+    require(cv::imwrite((root / "right.png").string(), right), "failed to write test right image");
 
     sgbm_app::Options options;
     options.input_dir = root.string();
@@ -215,6 +327,130 @@ void testBatchProcessorRejectsTooWideDisparityBeforeWritingOutput() {
     });
     assert(!std::filesystem::exists(output / "rectified_pair_sgbm_unit_batch_geometry.png"));
     assert(!std::filesystem::exists(output / "disparity_sgbm_unit_batch_geometry.png"));
+
+    std::filesystem::remove_all(root);
+}
+
+void testBatchProcessorRequiresCamchainForPointClouds() {
+    const auto root = makeTempDir("sgbm_unit_point_cloud_requires_camchain");
+    const auto output = root / "output";
+    cv::Mat left(32, 96, CV_8UC1, cv::Scalar(128));
+    cv::Mat right(32, 96, CV_8UC1, cv::Scalar(128));
+    require(cv::imwrite((root / "left.png").string(), left), "failed to write test left image");
+    require(cv::imwrite((root / "right.png").string(), right), "failed to write test right image");
+
+    sgbm_app::Options options;
+    options.input_dir = root.string();
+    options.output_dir = output.string();
+    options.num_disparities = 16;
+    options.scale = 1.0;
+    options.save_point_clouds = true;
+
+    const sgbm_app::StereoBatchProcessor processor;
+    std::ostringstream stream;
+    expectThrowsWith("--save-point-clouds requires --camchain", [&] {
+        (void)processor.run(options, stream);
+    });
+    assert(!std::filesystem::exists(output / "point_cloud_sgbm_unit_point_cloud_requires_camchain.ply"));
+
+    std::filesystem::remove_all(root);
+}
+
+void testPointCloudPlyWriterFiltersInvalidDisparityAndWritesGrayscaleColor() {
+    const auto root = makeTempDir("sgbm_unit_point_cloud_ply");
+    const auto path = root / "cloud.ply";
+
+    cv::Mat disparity(1, 3, CV_16S);
+    disparity.at<short>(0, 0) = -16;
+    disparity.at<short>(0, 1) = 32;
+    disparity.at<short>(0, 2) = 64;
+
+    cv::Mat left_gray(1, 3, CV_8UC1);
+    left_gray.at<uchar>(0, 0) = 10;
+    left_gray.at<uchar>(0, 1) = 20;
+    left_gray.at<uchar>(0, 2) = 30;
+
+    const cv::Mat reprojection = (cv::Mat_<double>(4, 4) <<
+        1.0, 0.0, 0.0, -1.0,
+        0.0, 1.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 2.0,
+        0.0, 0.0, 10.0, 0.0);
+
+    sgbm_app::PointCloudFilterOptions filter_options;
+    filter_options.max_depth = 0.07;
+    filter_options.edge_margin = 0;
+    filter_options.min_component_area = 0;
+
+    sgbm_app::writePointCloudPly(path.string(), disparity, left_gray, reprojection, 0,
+                                 filter_options);
+
+    std::ifstream input(path);
+    const std::string content((std::istreambuf_iterator<char>(input)),
+                              std::istreambuf_iterator<char>());
+
+    require(content.find("ply\n") == 0, "PLY header should start with ply");
+    require(content.find("format ascii 1.0\n") != std::string::npos, "PLY should be ASCII");
+    require(content.find("element vertex 1\n") != std::string::npos,
+            "PLY should contain only one retained point");
+    require(content.find("property float x\n") != std::string::npos, "PLY should contain x");
+    require(content.find("property uchar red\n") != std::string::npos, "PLY should contain color");
+    require(content.find("20 20 20\n") == std::string::npos,
+            "PLY should filter the far low-disparity point");
+    require(content.find("30 30 30\n") != std::string::npos, "PLY should keep the near point");
+
+    std::filesystem::remove_all(root);
+}
+
+void testPointCloudPlyWriterFiltersDepthMarginsAndSmallComponents() {
+    const auto root = makeTempDir("sgbm_unit_point_cloud_filtering");
+    const auto path = root / "cloud.ply";
+
+    cv::Mat disparity(5, 7, CV_16S, cv::Scalar(-16));
+    cv::Mat left_gray(5, 7, CV_8UC1);
+    for (int row = 0; row < left_gray.rows; ++row) {
+        for (int col = 0; col < left_gray.cols; ++col) {
+            left_gray.at<uchar>(row, col) = static_cast<uchar>(row * 20 + col);
+        }
+    }
+
+    for (int row = 1; row <= 3; ++row) {
+        for (int col = 1; col <= 3; ++col) {
+            disparity.at<short>(row, col) = 32;
+        }
+    }
+    disparity.at<short>(2, 2) = 64;
+    disparity.at<short>(0, 3) = 32;
+    disparity.at<short>(2, 5) = 32;
+
+    const cv::Mat reprojection = (cv::Mat_<double>(4, 4) <<
+        1.0, 0.0, 0.0, -1.0,
+        0.0, 1.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 2.0,
+        0.0, 0.0, 10.0, 0.0);
+
+    sgbm_app::PointCloudFilterOptions filter_options;
+    filter_options.min_depth = 0.06;
+    filter_options.max_depth = 0.2;
+    filter_options.edge_margin = 1;
+    filter_options.min_component_area = 4;
+
+    sgbm_app::writePointCloudPly(path.string(), disparity, left_gray, reprojection, 0,
+                                 filter_options);
+
+    std::ifstream input(path);
+    const std::string content((std::istreambuf_iterator<char>(input)),
+                              std::istreambuf_iterator<char>());
+
+    require(content.find("element vertex 8\n") != std::string::npos,
+            "PLY should retain only the large component pixels within depth range");
+    require(content.find("3 3 3\n") == std::string::npos,
+            "PLY should filter points inside the edge margin");
+    require(content.find("45 45 45\n") == std::string::npos,
+            "PLY should filter small isolated components");
+    require(content.find("42 42 42\n") == std::string::npos,
+            "PLY should filter points closer than min depth");
+    require(content.find("21 21 21\n") != std::string::npos,
+            "PLY should keep retained component points");
 
     std::filesystem::remove_all(root);
 }
@@ -333,7 +569,8 @@ void testV4l2SgbmViewerParsesCaptureAndSgbmOptions() {
         "v4l2_sgbm_viewer", "--device", "/dev/video3", "--width", "1280",
         "--height", "720", "--fps", "30", "--camchain", "stereo-camchain.yaml",
         "--window-name", "Depth", "--mode", "sgbm", "--num-disparities", "32",
-        "--block-size", "7", "--scale", "0.5", "--median-blur", "3"};
+        "--block-size", "7", "--scale", "0.5", "--median-blur", "3",
+        "--save-dir", "build/captures"};
     const sgbm_app::V4l2SgbmViewerOptions options =
         sgbm_app::parseV4l2SgbmViewerArgs(static_cast<int>(sizeof(argv) / sizeof(argv[0])),
                                           const_cast<char**>(argv));
@@ -349,6 +586,15 @@ void testV4l2SgbmViewerParsesCaptureAndSgbmOptions() {
     assert(options.sgbm.block_size == 7);
     assert(options.sgbm.scale == 0.5);
     assert(options.sgbm.median_blur == 3);
+    assert(options.save_dir == "build/captures");
+}
+
+void testV4l2SgbmViewerRejectsEmptySaveDir() {
+    const char* argv[] = {"v4l2_sgbm_viewer", "--save-dir", ""};
+
+    expectThrowsWith("--save-dir must not be empty", [&] {
+        (void)sgbm_app::parseV4l2SgbmViewerArgs(3, const_cast<char**>(argv));
+    });
 }
 
 void testRealtimeSgbmProcessorProducesColorDisparity() {
@@ -380,8 +626,16 @@ void testRealtimeSgbmProcessorProducesColorDisparity() {
     const sgbm_app::RealtimeStereoSgbmProcessor processor(rectifier, parameters);
     const sgbm_app::RealtimeSgbmResult result = processor.process(combined);
 
+    assert(result.raw_left.type() == CV_8UC3);
+    assert(result.raw_left.size() == cv::Size(width, height));
+    assert(result.raw_right.type() == CV_8UC3);
+    assert(result.raw_right.size() == cv::Size(width, height));
+    assert(result.disparity.type() == CV_16S);
+    assert(result.disparity.size() == cv::Size(width, height));
     assert(result.visualization.type() == CV_8UC3);
     assert(result.visualization.size() == cv::Size(width, height));
+    assert(result.depth_millimeters.type() == CV_16U);
+    assert(result.depth_millimeters.size() == cv::Size(width, height));
     assert(result.compute_milliseconds >= 0.0);
 }
 
@@ -401,6 +655,8 @@ void testRealtimeSgbmProcessorRejectsTooWideDisparitySearch() {
 int main() {
     testOptionsDefaultsAndValidation();
     testParseArgsRejectsInvalidInteger();
+    testParseArgsEnablesPointCloudOutput();
+    testParseArgsPointCloudFilteringAndWlsOptions();
     testImageNameParsing();
     testDiscoverStereoPairsDetectsMissingRight();
     testDiscoverStereoPairsSupportsSingleSampleDirectory();
@@ -408,8 +664,12 @@ int main() {
     testDiscoverStereoPairsDetectsMissingSampleRight();
     testLoadCamchainFixture();
     testDisparityVisualization();
+    testDepthMapMillimetersConvertsValidDisparity();
     testValidateSgbmImageGeometryRejectsTooWideDisparitySearch();
     testBatchProcessorRejectsTooWideDisparityBeforeWritingOutput();
+    testBatchProcessorRequiresCamchainForPointClouds();
+    testPointCloudPlyWriterFiltersInvalidDisparityAndWritesGrayscaleColor();
+    testPointCloudPlyWriterFiltersDepthMarginsAndSmallComponents();
     testV4l2ViewerDefaults();
     testV4l2ViewerParsesCamchainPath();
     testV4l2ViewerPipelineUsesMjpegCaps();
@@ -419,6 +679,7 @@ int main() {
     testV4l2RectifierReturnsSeparateRectifiedFrames();
     testV4l2SgbmViewerDefaultsCamchain();
     testV4l2SgbmViewerParsesCaptureAndSgbmOptions();
+    testV4l2SgbmViewerRejectsEmptySaveDir();
     testRealtimeSgbmProcessorProducesColorDisparity();
     testRealtimeSgbmProcessorRejectsTooWideDisparitySearch();
     return 0;
