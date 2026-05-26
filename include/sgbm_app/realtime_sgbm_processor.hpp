@@ -10,6 +10,10 @@
 
 #include <opencv2/core.hpp>
 
+#ifdef SGBM_APP_HAS_XIMGPROC
+#include <opencv2/ximgproc/disparity_filter.hpp>
+#endif
+
 namespace sgbm_app {
 
 /**
@@ -56,6 +60,12 @@ private:
     SgbmParameters parameters_;
     /** @brief StereoSGBM 匹配器。 */
     cv::Ptr<cv::StereoSGBM> matcher_;
+#ifdef SGBM_APP_HAS_XIMGPROC
+    /** @brief WLS 滤波需要的右目匹配器。 */
+    cv::Ptr<cv::StereoMatcher> right_matcher_;
+    /** @brief 可选 WLS 视差滤波器。 */
+    cv::Ptr<cv::ximgproc::DisparityWLSFilter> wls_filter_;
+#endif
 };
 
 }  // namespace sgbm_app

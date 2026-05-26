@@ -29,6 +29,9 @@ SgbmParameters sgbmParametersFromOptions(const Options& options) {
     parameters.pre_filter_cap = options.pre_filter_cap;
     parameters.median_blur = options.median_blur;
     parameters.scale = options.scale;
+    parameters.wls_filter = options.wls_filter;
+    parameters.wls_lambda = options.wls_lambda;
+    parameters.wls_sigma_color = options.wls_sigma_color;
     return parameters;
 }
 
@@ -55,6 +58,17 @@ void validateSgbmParameters(const SgbmParameters& parameters) {
     }
     if (!std::isfinite(parameters.scale) || parameters.scale <= 0.0 || parameters.scale > 1.0) {
         throw std::runtime_error("--scale must be > 0 and <= 1.0");
+    }
+#ifndef SGBM_APP_HAS_XIMGPROC
+    if (parameters.wls_filter) {
+        throw std::runtime_error("--wls-filter requires OpenCV ximgproc support");
+    }
+#endif
+    if (!std::isfinite(parameters.wls_lambda) || parameters.wls_lambda <= 0.0) {
+        throw std::runtime_error("--wls-lambda must be > 0");
+    }
+    if (!std::isfinite(parameters.wls_sigma_color) || parameters.wls_sigma_color <= 0.0) {
+        throw std::runtime_error("--wls-sigma-color must be > 0");
     }
 }
 

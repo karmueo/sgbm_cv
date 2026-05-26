@@ -45,6 +45,12 @@ struct SgbmParameters {
     int median_blur = 0;
     /** @brief 图像缩放比例。 */
     double scale = 0.25;
+    /** @brief 是否对视差图应用 WLS 滤波。 */
+    bool wls_filter = false;
+    /** @brief WLS 平滑强度。 */
+    double wls_lambda = 8000.0;
+    /** @brief WLS 颜色空间标准差。 */
+    double wls_sigma_color = 1.5;
 };
 
 /**

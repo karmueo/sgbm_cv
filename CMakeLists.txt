@@ -83,13 +83,19 @@ if(BUILD_TESTING)
         COMMAND v4l2_sgbm_viewer --help
     )
     set_tests_properties(v4l2_sgbm_viewer_help_smoke PROPERTIES
-        PASS_REGULAR_EXPRESSION "Open a V4L2 MJPEG stereo stream"
+        PASS_REGULAR_EXPRESSION "--config PATH"
     )
 
     add_test(
         NAME v4l2_sgbm_viewer_rejects_empty_camchain
         COMMAND /usr/bin/env bash -c
             "output=\"$(${CMAKE_CURRENT_BINARY_DIR}/v4l2_sgbm_viewer --camchain '' 2>&1)\"; status=$?; test $status -ne 0 && printf '%s\n' \"$output\" | grep -q -- '--camchain must not be empty'"
+    )
+
+    add_test(
+        NAME v4l2_sgbm_viewer_config_validation_smoke
+        COMMAND /usr/bin/env bash -c
+            "cfg=\"${CMAKE_CURRENT_BINARY_DIR}/v4l2_sgbm_viewer_invalid.yml\"; printf '%s\n' 'sgbm:' '  num_disparities: 33' > \"$cfg\"; output=\"$(${CMAKE_CURRENT_BINARY_DIR}/v4l2_sgbm_viewer --config \"$cfg\" 2>&1)\"; status=$?; test $status -ne 0 && printf '%s\n' \"$output\" | grep -q -- '--num-disparities must be a positive multiple of 16'"
     )
 
     add_test(

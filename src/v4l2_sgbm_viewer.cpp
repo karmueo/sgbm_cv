@@ -155,7 +155,10 @@ int main(int argc, char** argv) {
                   << ", numDisparities=" << options.sgbm.num_disparities
                   << ", blockSize=" << options.sgbm.block_size
                   << ", scale=" << options.sgbm.scale
-                  << ", medianBlur=" << options.sgbm.median_blur << "\n"
+                  << ", medianBlur=" << options.sgbm.median_blur
+                  << ", wlsFilter=" << (options.sgbm.wls_filter ? "enabled" : "disabled")
+                  << ", wlsLambda=" << options.sgbm.wls_lambda
+                  << ", wlsSigmaColor=" << options.sgbm.wls_sigma_color << "\n"
                   << "Press s to save the current frame; q or Esc to quit.\n";
 
         cv::Mat frame;

@@ -57,6 +57,14 @@ RealtimeStereoSgbmProcessor::RealtimeStereoSgbmProcessor(V4l2StereoRectifier rec
                               scaledImageSize(single_camera_size, parameters_.scale),
                               "realtime stereo frame");
     matcher_ = createMatcher(parameters_);
+#ifdef SGBM_APP_HAS_XIMGPROC
+    if (parameters_.wls_filter) {
+        right_matcher_ = cv::ximgproc::createRightMatcher(matcher_);
+        wls_filter_ = cv::ximgproc::createDisparityWLSFilter(matcher_);
+        wls_filter_->setLambda(parameters_.wls_lambda);
+        wls_filter_->setSigmaColor(parameters_.wls_sigma_color);
+    }
+#endif
 }
 
 RealtimeSgbmResult RealtimeStereoSgbmProcessor::process(const cv::Mat& combined_frame) const {
@@ -76,6 +84,15 @@ RealtimeSgbmResult RealtimeStereoSgbmProcessor::process(const cv::Mat& combined_
     cv::Mat disparity;
     const auto start = std::chrono::steady_clock::now();
     matcher_->compute(left_gray, right_gray, disparity);
+#ifdef SGBM_APP_HAS_XIMGPROC
+    if (parameters_.wls_filter) {
+        cv::Mat right_disparity;
+        right_matcher_->compute(right_gray, left_gray, right_disparity);
+        cv::Mat filtered_disparity;
+        wls_filter_->filter(disparity, left_gray, filtered_disparity, right_disparity);
+        disparity = filtered_disparity;
+    }
+#endif
     const auto stop = std::chrono::steady_clock::now();
 
     const cv::Mat filtered = maybeMedianBlur(disparity, parameters_.median_blur);

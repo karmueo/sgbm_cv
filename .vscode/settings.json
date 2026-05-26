@@ -15,29 +15,8 @@
     "console": "integratedTerminal",
     "cwd": "${workspaceFolder}",
     "args": [
-      "--input",
-      "Examples/data",
-      // "--camchain",
-      // "stereo-camchain.yaml",
-      "--output",
-      "build/Examples/depth_3way_256",
-      "--mode",
-      "3way",
-      "--num-disparities",
-      "64",
-      "--block-size",
-      "5",
-      "--scale",
-      "1.0",
-      "--save-rectified-pairs",
-      "--uniqueness-ratio",
-      "5",
-      "--speckle-window-size",
-      "0",
-      "--speckle-range",
-      "8",
-      "--disp12-max-diff",
-      "3"
+      "--config",
+      "config/v4l2-sgbm-viewer.yml"
     ]
   }
 }

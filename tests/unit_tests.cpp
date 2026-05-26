@@ -48,6 +48,11 @@ std::filesystem::path makeTempDir(const std::string& name) {
     return path;
 }
 
+void writeTextFile(const std::filesystem::path& path, const std::string& content) {
+    std::ofstream output(path);
+    output << content;
+}
+
 void testOptionsDefaultsAndValidation() {
     const char* argv[] = {"stereo_sgbm_3way"};
     sgbm_app::Options options = sgbm_app::parseArgs(1, const_cast<char**>(argv));
@@ -570,6 +575,7 @@ void testV4l2SgbmViewerParsesCaptureAndSgbmOptions() {
         "--height", "720", "--fps", "30", "--camchain", "stereo-camchain.yaml",
         "--window-name", "Depth", "--mode", "sgbm", "--num-disparities", "32",
         "--block-size", "7", "--scale", "0.5", "--median-blur", "3",
+        "--wls-filter", "--wls-lambda", "9000", "--wls-sigma-color", "2.0",
         "--save-dir", "build/captures"};
     const sgbm_app::V4l2SgbmViewerOptions options =
         sgbm_app::parseV4l2SgbmViewerArgs(static_cast<int>(sizeof(argv) / sizeof(argv[0])),
@@ -586,6 +592,9 @@ void testV4l2SgbmViewerParsesCaptureAndSgbmOptions() {
     assert(options.sgbm.block_size == 7);
     assert(options.sgbm.scale == 0.5);
     assert(options.sgbm.median_blur == 3);
+    assert(options.sgbm.wls_filter);
+    assert(options.sgbm.wls_lambda == 9000.0);
+    assert(options.sgbm.wls_sigma_color == 2.0);
     assert(options.save_dir == "build/captures");
 }
 
@@ -595,6 +604,162 @@ void testV4l2SgbmViewerRejectsEmptySaveDir() {
     expectThrowsWith("--save-dir must not be empty", [&] {
         (void)sgbm_app::parseV4l2SgbmViewerArgs(3, const_cast<char**>(argv));
     });
+}
+
+void testV4l2SgbmViewerRejectsInvalidWlsParameters() {
+    const char* lambda_argv[] = {"v4l2_sgbm_viewer", "--wls-lambda", "0"};
+    expectThrowsWith("--wls-lambda must be > 0", [&] {
+        (void)sgbm_app::parseV4l2SgbmViewerArgs(3, const_cast<char**>(lambda_argv));
+    });
+
+    const char* sigma_argv[] = {"v4l2_sgbm_viewer", "--wls-sigma-color", "0"};
+    expectThrowsWith("--wls-sigma-color must be > 0", [&] {
+        (void)sgbm_app::parseV4l2SgbmViewerArgs(3, const_cast<char**>(sigma_argv));
+    });
+}
+
+void testV4l2SgbmViewerParsesConfigFile() {
+    const auto root = makeTempDir("sgbm_unit_v4l2_sgbm_config");
+    const auto config = root / "viewer.yml";
+    writeTextFile(config,
+                  "capture:\n"
+                  "  device: /dev/video5\n"
+                  "  width: 2560\n"
+                  "  height: 720\n"
+                  "  fps: 30\n"
+                  "  camchain: calibration/stereo.yml\n"
+                  "  window_name: Configured Depth\n"
+                  "output:\n"
+                  "  save_dir: captures\n"
+                  "sgbm:\n"
+                  "  mode: hh\n"
+                  "  min_disparity: 1\n"
+                  "  num_disparities: 32\n"
+                  "  block_size: 7\n"
+                  "  p1: 100\n"
+                  "  p2: 400\n"
+                  "  uniqueness_ratio: 12\n"
+                  "  speckle_window_size: 80\n"
+                  "  speckle_range: 3\n"
+                  "  disp12_max_diff: 2\n"
+                  "  pre_filter_cap: 21\n"
+                  "  median_blur: 3\n"
+                  "  scale: 0.5\n"
+                  "  wls_filter: 1\n"
+                  "  wls_lambda: 9000\n"
+                  "  wls_sigma_color: 2.0\n");
+    const std::string config_path = config.string();
+    const char* argv[] = {"v4l2_sgbm_viewer", "--config", config_path.c_str()};
+
+    const sgbm_app::V4l2SgbmViewerOptions options =
+        sgbm_app::parseV4l2SgbmViewerArgs(3, const_cast<char**>(argv));
+
+    assert(options.capture.device == "/dev/video5");
+    assert(options.capture.width == 2560);
+    assert(options.capture.height == 720);
+    assert(options.capture.fps == 30);
+    assert(options.capture.camchain_path == (root / "calibration/stereo.yml").string());
+    assert(options.capture.window_name == "Configured Depth");
+    assert(options.save_dir == (root / "captures").string());
+    assert(options.sgbm.mode == "hh");
+    assert(options.sgbm.min_disparity == 1);
+    assert(options.sgbm.num_disparities == 32);
+    assert(options.sgbm.block_size == 7);
+    assert(options.sgbm.p1 == 100);
+    assert(options.sgbm.p2 == 400);
+    assert(options.sgbm.uniqueness_ratio == 12);
+    assert(options.sgbm.speckle_window_size == 80);
+    assert(options.sgbm.speckle_range == 3);
+    assert(options.sgbm.disp12_max_diff == 2);
+    assert(options.sgbm.pre_filter_cap == 21);
+    assert(options.sgbm.median_blur == 3);
+    assert(options.sgbm.scale == 0.5);
+    assert(options.sgbm.wls_filter);
+    assert(options.sgbm.wls_lambda == 9000.0);
+    assert(options.sgbm.wls_sigma_color == 2.0);
+
+    std::filesystem::remove_all(root);
+}
+
+void testV4l2SgbmViewerCommandLineOverridesConfigFile() {
+    const auto root = makeTempDir("sgbm_unit_v4l2_sgbm_config_override");
+    const auto config = root / "viewer.yml";
+    writeTextFile(config,
+                  "%YAML:1.0\n"
+                  "capture:\n"
+                  "  device: /dev/video5\n"
+                  "sgbm:\n"
+                  "  num_disparities: 32\n");
+    const std::string config_path = config.string();
+    const char* argv[] = {"v4l2_sgbm_viewer", "--config", config_path.c_str(),
+                          "--device", "/dev/video9", "--num-disparities", "64"};
+
+    const sgbm_app::V4l2SgbmViewerOptions options =
+        sgbm_app::parseV4l2SgbmViewerArgs(static_cast<int>(sizeof(argv) / sizeof(argv[0])),
+                                          const_cast<char**>(argv));
+
+    assert(options.capture.device == "/dev/video9");
+    assert(options.sgbm.num_disparities == 64);
+
+    std::filesystem::remove_all(root);
+}
+
+void testV4l2SgbmViewerConfigRejectsUnknownField() {
+    const auto root = makeTempDir("sgbm_unit_v4l2_sgbm_config_unknown");
+    const auto config = root / "viewer.yml";
+    writeTextFile(config,
+                  "%YAML:1.0\n"
+                  "capture:\n"
+                  "  unknown: 1\n");
+    const std::string config_path = config.string();
+    const char* argv[] = {"v4l2_sgbm_viewer", "--config", config_path.c_str()};
+
+    expectThrowsWith("unknown config field: capture.unknown", [&] {
+        (void)sgbm_app::parseV4l2SgbmViewerArgs(3, const_cast<char**>(argv));
+    });
+
+    std::filesystem::remove_all(root);
+}
+
+void testV4l2SgbmViewerRejectsMissingConfigFile() {
+    const char* argv[] = {"v4l2_sgbm_viewer", "--config", "missing-viewer.yml"};
+
+    expectThrowsWith("failed to read config: missing-viewer.yml", [&] {
+        (void)sgbm_app::parseV4l2SgbmViewerArgs(3, const_cast<char**>(argv));
+    });
+}
+
+void testV4l2SgbmViewerConfigRejectsInvalidType() {
+    const auto root = makeTempDir("sgbm_unit_v4l2_sgbm_config_type");
+    const auto config = root / "viewer.yml";
+    writeTextFile(config,
+                  "%YAML:1.0\n"
+                  "capture:\n"
+                  "  width: bad\n");
+    const std::string config_path = config.string();
+    const char* argv[] = {"v4l2_sgbm_viewer", "--config", config_path.c_str()};
+
+    expectThrowsWith("config field capture.width must be an integer", [&] {
+        (void)sgbm_app::parseV4l2SgbmViewerArgs(3, const_cast<char**>(argv));
+    });
+
+    std::filesystem::remove_all(root);
+}
+
+void testV4l2SgbmViewerRejectsDuplicateConfigOption() {
+    const char* argv[] = {"v4l2_sgbm_viewer", "--config", "a.yml", "--config", "b.yml"};
+
+    expectThrowsWith("--config may only be specified once", [&] {
+        (void)sgbm_app::parseV4l2SgbmViewerArgs(5, const_cast<char**>(argv));
+    });
+}
+
+void testV4l2SgbmViewerHelpDoesNotReadConfigFile() {
+    const char* argv[] = {"v4l2_sgbm_viewer", "--help", "--config", "missing-viewer.yml"};
+    const sgbm_app::V4l2SgbmViewerOptions options =
+        sgbm_app::parseV4l2SgbmViewerArgs(4, const_cast<char**>(argv));
+
+    assert(options.show_help);
 }
 
 void testRealtimeSgbmProcessorProducesColorDisparity() {
@@ -639,6 +804,50 @@ void testRealtimeSgbmProcessorProducesColorDisparity() {
     assert(result.compute_milliseconds >= 0.0);
 }
 
+#ifdef SGBM_APP_HAS_XIMGPROC
+void testRealtimeSgbmProcessorProducesColorDisparityWithWls() {
+    const cv::Mat left = cv::imread("Examples/data/bull/left.png", cv::IMREAD_COLOR);
+    const cv::Mat right = cv::imread("Examples/data/bull/right.png", cv::IMREAD_COLOR);
+    require(!left.empty(), "failed to load bull left image");
+    require(!right.empty(), "failed to load bull right image");
+    require(left.size() == right.size(), "bull stereo pair sizes should match");
+
+    sgbm_app::StereoCalibration calibration;
+    calibration.cam0.camera_model = "pinhole";
+    calibration.cam0.distortion_model = "radtan";
+    calibration.cam0.intrinsics = {300.0, 300.0,
+                                   static_cast<double>(left.cols) / 2.0,
+                                   static_cast<double>(left.rows) / 2.0};
+    calibration.cam0.distortion_coeffs = {0.0, 0.0, 0.0, 0.0};
+    calibration.cam0.resolution = left.size();
+    calibration.cam1 = calibration.cam0;
+    calibration.rotation_cam1_cam0 = cv::Mat::eye(3, 3, CV_64F);
+    calibration.translation_cam1_cam0 = (cv::Mat_<double>(3, 1) << -0.1, 0.0, 0.0);
+
+    const sgbm_app::V4l2StereoRectifier rectifier(calibration);
+    sgbm_app::SgbmParameters parameters;
+    parameters.num_disparities = 64;
+    parameters.block_size = 5;
+    parameters.scale = 0.5;
+    parameters.wls_filter = true;
+    parameters.wls_lambda = 9000.0;
+    parameters.wls_sigma_color = 2.0;
+
+    cv::Mat combined;
+    cv::hconcat(left, right, combined);
+
+    const sgbm_app::RealtimeStereoSgbmProcessor processor(rectifier, parameters);
+    const sgbm_app::RealtimeSgbmResult result = processor.process(combined);
+
+    assert(result.disparity.type() == CV_16S);
+    assert(result.disparity.size() == sgbm_app::scaledImageSize(left.size(), parameters.scale));
+    assert(result.visualization.type() == CV_8UC3);
+    assert(result.visualization.size() == result.disparity.size());
+    assert(result.depth_millimeters.type() == CV_16U);
+    assert(result.depth_millimeters.size() == result.disparity.size());
+}
+#endif
+
 void testRealtimeSgbmProcessorRejectsTooWideDisparitySearch() {
     const sgbm_app::V4l2StereoRectifier rectifier(makeRealtimeStereoCalibration());
     sgbm_app::SgbmParameters parameters;
@@ -680,7 +889,18 @@ int main() {
     testV4l2SgbmViewerDefaultsCamchain();
     testV4l2SgbmViewerParsesCaptureAndSgbmOptions();
     testV4l2SgbmViewerRejectsEmptySaveDir();
+    testV4l2SgbmViewerRejectsInvalidWlsParameters();
+    testV4l2SgbmViewerParsesConfigFile();
+    testV4l2SgbmViewerCommandLineOverridesConfigFile();
+    testV4l2SgbmViewerConfigRejectsUnknownField();
+    testV4l2SgbmViewerRejectsMissingConfigFile();
+    testV4l2SgbmViewerConfigRejectsInvalidType();
+    testV4l2SgbmViewerRejectsDuplicateConfigOption();
+    testV4l2SgbmViewerHelpDoesNotReadConfigFile();
     testRealtimeSgbmProcessorProducesColorDisparity();
+#ifdef SGBM_APP_HAS_XIMGPROC
+    testRealtimeSgbmProcessorProducesColorDisparityWithWls();
+#endif
     testRealtimeSgbmProcessorRejectsTooWideDisparitySearch();
     return 0;
 }

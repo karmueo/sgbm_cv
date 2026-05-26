@@ -1,6 +1,6 @@
 /**
  * @file v4l2_sgbm_viewer_options.hpp
- * @brief 实时 V4L2 StereoSGBM 查看器的命令行选项。
+ * @brief 实时 V4L2 StereoSGBM 查看器的启动选项。
  */
 
 #pragma once
@@ -14,7 +14,7 @@
 namespace sgbm_app {
 
 /**
- * @brief 实时 StereoSGBM 查看器的命令行配置。
+ * @brief 实时 StereoSGBM 查看器的启动配置。
  */
 struct V4l2SgbmViewerOptions {
     /** @brief 采集相关选项。 */
@@ -28,7 +28,7 @@ struct V4l2SgbmViewerOptions {
 };
 
 /**
- * @brief 解析实时查看器的命令行参数。
+ * @brief 解析实时查看器的命令行参数和可选 YAML 配置文件。
  * @param argc 参数个数。
  * @param argv 参数数组。
  * @return 解析后的选项。
