@@ -5,23 +5,56 @@
 
 #include "sgbm_app/options.hpp"
 
+#include "sgbm_app/config_file.hpp"
 #include "sgbm_app/processing.hpp"
 
 #include <cmath>
 #include <cstdlib>
 #include <exception>
+#include <filesystem>
 #include <iostream>
 #include <stdexcept>
 
 #include <opencv2/calib3d.hpp>
 
 namespace sgbm_app {
+namespace {
+
+namespace fs = std::filesystem;
+
+enum class CliParseMode {
+    discover_config,
+    apply_options,
+};
+
+struct ConfigDiscovery {
+    bool show_help = false;
+    bool has_config_path = false;
+    std::string config_path;
+};
+
+std::string requireValue(int argc, char** argv, int& index, const std::string& option_name) {
+    if (index + 1 >= argc) {
+        throw std::runtime_error("missing value for " + option_name);
+    }
+    ++index;
+    return argv[index];
+}
+
+void parseCliOptions(int argc,
+                     char** argv,
+                     CliParseMode mode,
+                     Options& options,
+                     ConfigDiscovery& discovery);
+
+}  // namespace
 
 void printUsage(const char* program, std::ostream& output) {
     output
         << "Usage: " << program << " [options]\n\n"
         << "OpenCV StereoSGBM MODE_3WAY stereo disparity application.\n\n"
         << "Options:\n"
+        << "  --config PATH            YAML config file; command line options override it\n"
         << "  --input PATH             Input stereo image directory (default: Examples/stereo)\n"
         << "  --output PATH            Output disparity image directory (default: disparities)\n"
         << "  --camchain PATH          Optional Kalibr stereo camchain YAML for input rectification\n"
@@ -78,116 +111,334 @@ bool parseDouble(const std::string& text, double& value) {
     }
 }
 
-Options parseArgs(int argc, char** argv) {
-    Options options;
+namespace {
+
+void applyBatchConfig(const cv::FileNode& section,
+                      const fs::path& config_dir,
+                      Options& options) {
+    rejectUnknownFields(section, "batch", {"input", "camchain"});
+
+    if (!section["input"].empty()) {
+        const std::string input = readConfigString(section, "batch", "input");
+        if (input.empty()) {
+            throw std::runtime_error("config field batch.input must not be empty");
+        }
+        options.input_dir = resolveConfigPath(config_dir, input);
+    }
+    if (!section["camchain"].empty()) {
+        const std::string camchain = readConfigString(section, "batch", "camchain");
+        if (camchain.empty()) {
+            throw std::runtime_error("config field batch.camchain must not be empty");
+        }
+        options.camchain_path = resolveConfigPath(config_dir, camchain);
+    }
+}
+
+void applyOutputConfig(const cv::FileNode& section,
+                       const fs::path& config_dir,
+                       Options& options) {
+    rejectUnknownFields(section, "output",
+                        {"dir", "save_rectified_pairs", "save_point_clouds",
+                         "point_cloud_min_depth", "point_cloud_max_depth",
+                         "point_cloud_edge_margin", "point_cloud_min_component_area"});
+
+    if (!section["dir"].empty()) {
+        const std::string output_dir = readConfigString(section, "output", "dir");
+        if (output_dir.empty()) {
+            throw std::runtime_error("config field output.dir must not be empty");
+        }
+        options.output_dir = resolveConfigPath(config_dir, output_dir);
+    }
+    if (!section["save_rectified_pairs"].empty()) {
+        options.save_rectified_pairs =
+            readConfigBool(section, "output", "save_rectified_pairs");
+    }
+    if (!section["save_point_clouds"].empty()) {
+        options.save_point_clouds = readConfigBool(section, "output", "save_point_clouds");
+    }
+    if (!section["point_cloud_min_depth"].empty()) {
+        options.point_cloud_min_depth =
+            readConfigDouble(section, "output", "point_cloud_min_depth");
+    }
+    if (!section["point_cloud_max_depth"].empty()) {
+        options.point_cloud_max_depth =
+            readConfigDouble(section, "output", "point_cloud_max_depth");
+    }
+    if (!section["point_cloud_edge_margin"].empty()) {
+        options.point_cloud_edge_margin =
+            readConfigInteger(section, "output", "point_cloud_edge_margin");
+    }
+    if (!section["point_cloud_min_component_area"].empty()) {
+        options.point_cloud_min_component_area =
+            readConfigInteger(section, "output", "point_cloud_min_component_area");
+    }
+}
+
+void applySgbmConfig(const cv::FileNode& section, Options& options) {
+    rejectUnknownFields(section, "sgbm",
+                        {"mode", "min_disparity", "num_disparities", "block_size", "p1", "p2",
+                         "uniqueness_ratio", "speckle_window_size", "speckle_range",
+                         "disp12_max_diff", "pre_filter_cap", "median_blur", "scale",
+                         "wls_filter"});
+
+    if (!section["mode"].empty()) {
+        options.mode = readConfigString(section, "sgbm", "mode");
+    }
+    if (!section["min_disparity"].empty()) {
+        options.min_disparity = readConfigInteger(section, "sgbm", "min_disparity");
+    }
+    if (!section["num_disparities"].empty()) {
+        options.num_disparities = readConfigInteger(section, "sgbm", "num_disparities");
+    }
+    if (!section["block_size"].empty()) {
+        options.block_size = readConfigInteger(section, "sgbm", "block_size");
+    }
+    if (!section["p1"].empty()) {
+        options.p1 = readConfigInteger(section, "sgbm", "p1");
+    }
+    if (!section["p2"].empty()) {
+        options.p2 = readConfigInteger(section, "sgbm", "p2");
+    }
+    if (!section["uniqueness_ratio"].empty()) {
+        options.uniqueness_ratio = readConfigInteger(section, "sgbm", "uniqueness_ratio");
+    }
+    if (!section["speckle_window_size"].empty()) {
+        options.speckle_window_size =
+            readConfigInteger(section, "sgbm", "speckle_window_size");
+    }
+    if (!section["speckle_range"].empty()) {
+        options.speckle_range = readConfigInteger(section, "sgbm", "speckle_range");
+    }
+    if (!section["disp12_max_diff"].empty()) {
+        options.disp12_max_diff = readConfigInteger(section, "sgbm", "disp12_max_diff");
+    }
+    if (!section["pre_filter_cap"].empty()) {
+        options.pre_filter_cap = readConfigInteger(section, "sgbm", "pre_filter_cap");
+    }
+    if (!section["median_blur"].empty()) {
+        options.median_blur = readConfigInteger(section, "sgbm", "median_blur");
+    }
+    if (!section["scale"].empty()) {
+        options.scale = readConfigDouble(section, "sgbm", "scale");
+    }
+    if (!section["wls_filter"].empty()) {
+        const cv::FileNode wls_filter = section["wls_filter"];
+        if (!wls_filter.isMap()) {
+            options.wls_filter = readConfigBool(section, "sgbm", "wls_filter");
+        } else {
+            rejectUnknownFields(wls_filter, "sgbm.wls_filter",
+                                {"enabled", "lambda", "sigma_color"});
+            if (!wls_filter["enabled"].empty()) {
+                options.wls_filter =
+                    readConfigBool(wls_filter, "sgbm.wls_filter", "enabled");
+            }
+            if (!wls_filter["lambda"].empty()) {
+                options.wls_lambda =
+                    readConfigDouble(wls_filter, "sgbm.wls_filter", "lambda");
+            }
+            if (!wls_filter["sigma_color"].empty()) {
+                options.wls_sigma_color =
+                    readConfigDouble(wls_filter, "sgbm.wls_filter", "sigma_color");
+            }
+        }
+    }
+}
+
+void applyConfigFile(const std::string& config_path, Options& options) {
+    cv::FileStorage storage = openConfigStorage(config_path);
+    const fs::path config_dir = fs::path(config_path).parent_path();
+    const cv::FileNode root = storage.root();
+    rejectUnknownFields(root, "root", {"batch", "output", "sgbm"});
+    applyBatchConfig(root["batch"], config_dir, options);
+    applyOutputConfig(root["output"], config_dir, options);
+    applySgbmConfig(root["sgbm"], options);
+}
+
+void parseCliOptions(int argc,
+                     char** argv,
+                     CliParseMode mode,
+                     Options& options,
+                     ConfigDiscovery& discovery) {
     for (int i = 1; i < argc; ++i) {
         const std::string key = argv[i];
         if (key == "--help" || key == "-h") {
-            printUsage(argv[0], std::cout);
-            std::exit(0);
-        }
-
-        auto requireValue = [&](const std::string& option) -> const char* {
-            if (i + 1 >= argc) {
-                throw std::runtime_error("missing value for " + option);
+            discovery.show_help = true;
+        } else if (key == "--config") {
+            const std::string value = requireValue(argc, argv, i, key);
+            if (value.empty()) {
+                throw std::runtime_error("--config must not be empty");
             }
-            return argv[++i];
-        };
-
-        if (key == "--input") {
-            options.input_dir = requireValue(key);
+            if (mode == CliParseMode::discover_config) {
+                if (discovery.has_config_path) {
+                    throw std::runtime_error("--config may only be specified once");
+                }
+                discovery.has_config_path = true;
+                discovery.config_path = value;
+            }
+        } else if (key == "--input") {
+            const std::string value = requireValue(argc, argv, i, key);
+            if (mode == CliParseMode::apply_options) {
+                options.input_dir = value;
+            }
         } else if (key == "--output") {
-            options.output_dir = requireValue(key);
+            const std::string value = requireValue(argc, argv, i, key);
+            if (mode == CliParseMode::apply_options) {
+                options.output_dir = value;
+            }
         } else if (key == "--camchain") {
-            options.camchain_path = requireValue(key);
+            const std::string value = requireValue(argc, argv, i, key);
+            if (mode == CliParseMode::apply_options) {
+                options.camchain_path = value;
+            }
         } else if (key == "--mode") {
-            options.mode = requireValue(key);
+            const std::string value = requireValue(argc, argv, i, key);
+            if (mode == CliParseMode::apply_options) {
+                options.mode = value;
+            }
         } else if (key == "--min-disparity") {
-            if (!parseInt(requireValue(key), options.min_disparity)) {
+            const std::string value = requireValue(argc, argv, i, key);
+            if (mode == CliParseMode::apply_options &&
+                !parseInt(value, options.min_disparity)) {
                 throw std::runtime_error("invalid integer for " + key);
             }
         } else if (key == "--num-disparities") {
-            if (!parseInt(requireValue(key), options.num_disparities)) {
+            const std::string value = requireValue(argc, argv, i, key);
+            if (mode == CliParseMode::apply_options &&
+                !parseInt(value, options.num_disparities)) {
                 throw std::runtime_error("invalid integer for " + key);
             }
         } else if (key == "--block-size") {
-            if (!parseInt(requireValue(key), options.block_size)) {
+            const std::string value = requireValue(argc, argv, i, key);
+            if (mode == CliParseMode::apply_options && !parseInt(value, options.block_size)) {
                 throw std::runtime_error("invalid integer for " + key);
             }
         } else if (key == "--p1") {
-            int value = 0;
-            if (!parseInt(requireValue(key), value)) {
-                throw std::runtime_error("invalid integer for " + key);
+            const std::string text = requireValue(argc, argv, i, key);
+            if (mode == CliParseMode::apply_options) {
+                int value = 0;
+                if (!parseInt(text, value)) {
+                    throw std::runtime_error("invalid integer for " + key);
+                }
+                options.p1 = value;
             }
-            options.p1 = value;
         } else if (key == "--p2") {
-            int value = 0;
-            if (!parseInt(requireValue(key), value)) {
-                throw std::runtime_error("invalid integer for " + key);
+            const std::string text = requireValue(argc, argv, i, key);
+            if (mode == CliParseMode::apply_options) {
+                int value = 0;
+                if (!parseInt(text, value)) {
+                    throw std::runtime_error("invalid integer for " + key);
+                }
+                options.p2 = value;
             }
-            options.p2 = value;
         } else if (key == "--uniqueness-ratio") {
-            if (!parseInt(requireValue(key), options.uniqueness_ratio)) {
+            const std::string value = requireValue(argc, argv, i, key);
+            if (mode == CliParseMode::apply_options &&
+                !parseInt(value, options.uniqueness_ratio)) {
                 throw std::runtime_error("invalid integer for " + key);
             }
         } else if (key == "--speckle-window-size") {
-            if (!parseInt(requireValue(key), options.speckle_window_size)) {
+            const std::string value = requireValue(argc, argv, i, key);
+            if (mode == CliParseMode::apply_options &&
+                !parseInt(value, options.speckle_window_size)) {
                 throw std::runtime_error("invalid integer for " + key);
             }
         } else if (key == "--speckle-range") {
-            if (!parseInt(requireValue(key), options.speckle_range)) {
+            const std::string value = requireValue(argc, argv, i, key);
+            if (mode == CliParseMode::apply_options &&
+                !parseInt(value, options.speckle_range)) {
                 throw std::runtime_error("invalid integer for " + key);
             }
         } else if (key == "--disp12-max-diff") {
-            if (!parseInt(requireValue(key), options.disp12_max_diff)) {
+            const std::string value = requireValue(argc, argv, i, key);
+            if (mode == CliParseMode::apply_options &&
+                !parseInt(value, options.disp12_max_diff)) {
                 throw std::runtime_error("invalid integer for " + key);
             }
         } else if (key == "--pre-filter-cap") {
-            if (!parseInt(requireValue(key), options.pre_filter_cap)) {
+            const std::string value = requireValue(argc, argv, i, key);
+            if (mode == CliParseMode::apply_options &&
+                !parseInt(value, options.pre_filter_cap)) {
                 throw std::runtime_error("invalid integer for " + key);
             }
         } else if (key == "--median-blur") {
-            if (!parseInt(requireValue(key), options.median_blur)) {
+            const std::string value = requireValue(argc, argv, i, key);
+            if (mode == CliParseMode::apply_options && !parseInt(value, options.median_blur)) {
                 throw std::runtime_error("invalid integer for " + key);
             }
         } else if (key == "--scale") {
-            if (!parseDouble(requireValue(key), options.scale)) {
+            const std::string value = requireValue(argc, argv, i, key);
+            if (mode == CliParseMode::apply_options && !parseDouble(value, options.scale)) {
                 throw std::runtime_error("invalid floating-point value for " + key);
             }
         } else if (key == "--save-rectified-pairs") {
-            options.save_rectified_pairs = true;
+            if (mode == CliParseMode::apply_options) {
+                options.save_rectified_pairs = true;
+            }
         } else if (key == "--save-point-clouds") {
-            options.save_point_clouds = true;
+            if (mode == CliParseMode::apply_options) {
+                options.save_point_clouds = true;
+            }
         } else if (key == "--wls-filter") {
-            options.wls_filter = true;
+            if (mode == CliParseMode::apply_options) {
+                options.wls_filter = true;
+            }
         } else if (key == "--wls-lambda") {
-            if (!parseDouble(requireValue(key), options.wls_lambda)) {
+            const std::string value = requireValue(argc, argv, i, key);
+            if (mode == CliParseMode::apply_options && !parseDouble(value, options.wls_lambda)) {
                 throw std::runtime_error("invalid floating-point value for " + key);
             }
         } else if (key == "--wls-sigma-color") {
-            if (!parseDouble(requireValue(key), options.wls_sigma_color)) {
+            const std::string value = requireValue(argc, argv, i, key);
+            if (mode == CliParseMode::apply_options &&
+                !parseDouble(value, options.wls_sigma_color)) {
                 throw std::runtime_error("invalid floating-point value for " + key);
             }
         } else if (key == "--point-cloud-min-depth") {
-            if (!parseDouble(requireValue(key), options.point_cloud_min_depth)) {
+            const std::string value = requireValue(argc, argv, i, key);
+            if (mode == CliParseMode::apply_options &&
+                !parseDouble(value, options.point_cloud_min_depth)) {
                 throw std::runtime_error("invalid floating-point value for " + key);
             }
         } else if (key == "--point-cloud-max-depth") {
-            if (!parseDouble(requireValue(key), options.point_cloud_max_depth)) {
+            const std::string value = requireValue(argc, argv, i, key);
+            if (mode == CliParseMode::apply_options &&
+                !parseDouble(value, options.point_cloud_max_depth)) {
                 throw std::runtime_error("invalid floating-point value for " + key);
             }
         } else if (key == "--point-cloud-edge-margin") {
-            if (!parseInt(requireValue(key), options.point_cloud_edge_margin)) {
+            const std::string value = requireValue(argc, argv, i, key);
+            if (mode == CliParseMode::apply_options &&
+                !parseInt(value, options.point_cloud_edge_margin)) {
                 throw std::runtime_error("invalid integer for " + key);
             }
         } else if (key == "--point-cloud-min-component-area") {
-            if (!parseInt(requireValue(key), options.point_cloud_min_component_area)) {
+            const std::string value = requireValue(argc, argv, i, key);
+            if (mode == CliParseMode::apply_options &&
+                !parseInt(value, options.point_cloud_min_component_area)) {
                 throw std::runtime_error("invalid integer for " + key);
             }
         } else {
             throw std::runtime_error("unknown option: " + key);
         }
     }
+}
+
+}  // namespace
+
+Options parseArgs(int argc, char** argv) {
+    Options options;
+    ConfigDiscovery discovery;
+    parseCliOptions(argc, argv, CliParseMode::discover_config, options, discovery);
+
+    if (discovery.show_help) {
+        printUsage(argv[0], std::cout);
+        std::exit(0);
+    }
+    if (discovery.has_config_path) {
+        applyConfigFile(discovery.config_path, options);
+    }
+
+    parseCliOptions(argc, argv, CliParseMode::apply_options, options, discovery);
     return options;
 }
 

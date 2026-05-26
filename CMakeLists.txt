@@ -13,6 +13,7 @@ find_package(OpenCV REQUIRED
 
 add_library(stereo_sgbm_core STATIC
     src/options.cpp
+    src/config_file.cpp
     src/stereo_io.cpp
     src/camchain.cpp
     src/processing.cpp
@@ -87,6 +88,14 @@ if(BUILD_TESTING)
     )
 
     add_test(
+        NAME stereo_sgbm_help_smoke
+        COMMAND stereo_sgbm_3way --help
+    )
+    set_tests_properties(stereo_sgbm_help_smoke PROPERTIES
+        PASS_REGULAR_EXPRESSION "--config PATH"
+    )
+
+    add_test(
         NAME v4l2_sgbm_viewer_rejects_empty_camchain
         COMMAND /usr/bin/env bash -c
             "output=\"$(${CMAKE_CURRENT_BINARY_DIR}/v4l2_sgbm_viewer --camchain '' 2>&1)\"; status=$?; test $status -ne 0 && printf '%s\n' \"$output\" | grep -q -- '--camchain must not be empty'"
@@ -99,9 +108,21 @@ if(BUILD_TESTING)
     )
 
     add_test(
+        NAME stereo_sgbm_config_validation_smoke
+        COMMAND /usr/bin/env bash -c
+            "cfg=\"${CMAKE_CURRENT_BINARY_DIR}/stereo_sgbm_invalid.yml\"; printf '%s\n' 'sgbm:' '  num_disparities: 33' > \"$cfg\"; output=\"$(${CMAKE_CURRENT_BINARY_DIR}/stereo_sgbm_3way --config \"$cfg\" 2>&1)\"; status=$?; test $status -ne 0 && printf '%s\n' \"$output\" | grep -q -- '--num-disparities must be a positive multiple of 16'"
+    )
+
+    add_test(
         NAME stereo_sgbm_batch_defaults_smoke
         COMMAND /usr/bin/env bash -c
             "outdir=\"${CMAKE_CURRENT_BINARY_DIR}/batch_defaults\"; rm -rf \"$outdir\"; output=\"$(${CMAKE_CURRENT_BINARY_DIR}/stereo_sgbm_3way --input ${CMAKE_CURRENT_SOURCE_DIR}/Examples/stereo --camchain ${CMAKE_CURRENT_SOURCE_DIR}/stereo-camchain.yaml --output \"$outdir\" 2>&1)\"; status=$?; test $status -eq 0 && printf '%s\n' \"$output\" | grep -q 'Pairs:       6' && printf '%s\n' \"$output\" | grep -q 'scale=0.25' && printf '%s\n' \"$output\" | grep -q 'numDisparities=64' && test -f \"$outdir/disparity_0000.png\" && test -f \"$outdir/disparity_0005.png\" && python3 - \"$outdir/disparity_0000.png\" <<'PY'\nimport cv2\nimport sys\nimage = cv2.imread(sys.argv[1], cv2.IMREAD_UNCHANGED)\nassert image is not None\nassert image.ndim == 3, image.shape\nassert image.shape[2] == 3, image.shape\nassert (image != 0).any(), 'expected colored valid disparity pixels'\nPY\nfile \"$outdir/disparity_0000.png\" | grep -q '8-bit/color RGB'"
+    )
+
+    add_test(
+        NAME stereo_sgbm_config_smoke
+        COMMAND /usr/bin/env bash -c
+            "cfg=\"${CMAKE_CURRENT_BINARY_DIR}/stereo_sgbm_config.yml\"; outdir=\"${CMAKE_CURRENT_BINARY_DIR}/batch_config\"; rm -rf \"$outdir\"; printf '%s\n' 'batch:' '  input: ${CMAKE_CURRENT_SOURCE_DIR}/Examples/data' 'output:' \"  dir: $outdir\" 'sgbm:' '  num_disparities: 64' '  scale: 0.5' > \"$cfg\"; output=\"$(${CMAKE_CURRENT_BINARY_DIR}/stereo_sgbm_3way --config \"$cfg\" --scale 0.25 2>&1)\"; status=$?; test $status -eq 0 && printf '%s\n' \"$output\" | grep -q 'Pairs:       5' && printf '%s\n' \"$output\" | grep -q 'scale=0.25' && test -f \"$outdir/disparity_kitti.png\""
     )
 
     add_test(

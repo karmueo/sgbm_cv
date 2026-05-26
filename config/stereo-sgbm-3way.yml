@@ -1,0 +1,62 @@
+# stereo_sgbm_3way 离线批处理配置。
+
+# 输入批处理与标定参数。
+batch:
+  # 输入图片目录。支持 left_<index>/right_<index> 或样本目录布局。
+  input: ../Examples/new
+  # 双目标定文件路径；省略该字段表示输入图像已经完成极线校正。
+  camchain: ../stereo-camchain.yaml
+
+# 输出参数。
+output:
+  # 输出目录。
+  dir: ../build/output
+  # 保存校正后的左右拼接图。
+  save_rectified_pairs: false
+  # 保存 ASCII PLY 点云；需要同时设置 batch.camchain。
+  save_point_clouds: true
+  # 点云最小保留深度，单位米。
+  point_cloud_min_depth: 0.0
+  # 点云最大保留深度，单位米。
+  point_cloud_max_depth: 3.0
+  # 写出 PLY 前丢弃图像边界像素数。
+  point_cloud_edge_margin: 2
+  # 写出 PLY 前丢弃小于该面积的有效视差连通区域，0 表示关闭。
+  point_cloud_min_component_area: 0
+
+# StereoSGBM 与后处理参数。
+sgbm:
+  # SGBM 模式，可选 sgbm、3way、hh、hh4。
+  mode: "3way"
+  # 最小视差。
+  min_disparity: 0
+  # 视差搜索范围，必须为 16 的正整数倍。
+  num_disparities: 128
+  # 匹配窗口大小，必须为大于等于 3 的奇数。
+  block_size: 3
+  # 视差小变化的平滑惩罚项；可按需删除以使用默认值。
+  p1: 200
+  # 视差大变化的平滑惩罚项；通常应大于或等于 p1。
+  p2: 800
+  # 唯一性检查阈值，值越大匹配越严格。
+  uniqueness_ratio: 10
+  # 小连通噪声区域过滤窗口大小，0 表示关闭。
+  speckle_window_size: 0
+  # speckle 滤波允许的视差变化范围。
+  speckle_range: 2
+  # 左右一致性检查阈值。
+  disp12_max_diff: 1
+  # 预滤波截断值。
+  pre_filter_cap: 31
+  # 最终视差图中值滤波核大小，0 表示关闭。
+  median_blur: 0
+  # 参与 SGBM 的图像缩放比例。
+  scale: 0.5
+  # OpenCV ximgproc WLS 视差滤波。
+  wls_filter:
+    # 是否启用 WLS 视差滤波。
+    enabled: false
+    # WLS 平滑强度。
+    lambda: 8000
+    # WLS 颜色边缘保持强度。
+    sigma_color: 1.5

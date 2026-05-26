@@ -112,6 +112,50 @@ ctest --test-dir build --output-on-failure
   --output build/disparities-kitti
 ```
 
+### 使用配置文件
+
+`stereo_sgbm_3way` 也支持通过 YAML 配置文件启动：
+
+```bash
+./build/stereo_sgbm_3way --config config/stereo-sgbm-3way.yml
+```
+
+仓库提供的默认配置文件是 `config/stereo-sgbm-3way.yml`。配置文件使用 `batch`、`output` 和 `sgbm` 三组字段。配置里的 `batch.input`、`batch.camchain` 和 `output.dir` 如果是相对路径，会按配置文件所在目录解析；命令行参数仍按当前工作目录解析。配置文件和命令行同时设置同一参数时，以命令行参数为准。
+
+```yaml
+batch:
+  input: ../Examples/stereo
+  camchain: ../stereo-camchain.yaml
+
+output:
+  dir: ../build/disparities
+  save_rectified_pairs: true
+  save_point_clouds: false
+  point_cloud_min_depth: 0.0
+  point_cloud_max_depth: 5.0
+  point_cloud_edge_margin: 2
+  point_cloud_min_component_area: 64
+
+sgbm:
+  mode: 3way
+  min_disparity: 0
+  num_disparities: 64
+  block_size: 5
+  p1: 200
+  p2: 800
+  uniqueness_ratio: 10
+  speckle_window_size: 100
+  speckle_range: 2
+  disp12_max_diff: 1
+  pre_filter_cap: 31
+  median_blur: 0
+  scale: 0.25
+  wls_filter:
+    enabled: false
+    lambda: 8000
+    sigma_color: 1.5
+```
+
 程序会输出：
 
 - 输入目录和输出目录
@@ -184,6 +228,7 @@ ctest --test-dir build --output-on-failure
 
 | 参数 | 默认值 | 含义 |
 | --- | --- | --- |
+| `--config PATH` | 空 | 可选。读取 YAML 配置文件；命令行参数会覆盖配置文件中的同名字段。 |
 | `--input PATH` | `Examples/stereo` | 输入图片目录。支持 `left_<index>` / `right_<index>` 单目录多索引布局，也支持 `Examples/data/<sample>/left.png` / `right.png` 样本目录布局。 |
 | `--output PATH` | `disparities` | 输出目录。生成 `disparity_<index>.png` 形式的彩色 8-bit 视差图；样本目录布局使用样本名作为 `<index>`。 |
 | `--camchain PATH` | 空 | 可选。Kalibr camchain 标定文件路径；传入后先对原始左右图做去畸变和极线校正。当前支持 `pinhole` + `radtan`。 |
@@ -418,9 +463,10 @@ sgbm:
   pre_filter_cap: 31
   median_blur: 0
   scale: 0.25
-  wls_filter: false
-  wls_lambda: 8000
-  wls_sigma_color: 1.5
+  wls_filter:
+    enabled: false
+    lambda: 8000
+    sigma_color: 1.5
 ```
 
 ### 完整示例

@@ -1,26 +1,54 @@
+# V4L2 实时双目 SGBM 查看器配置。
+
+# 采集与标定参数。
 capture:
+  # V4L2 视频设备路径，通常为双目相机拼接后的左右图同帧输出。
   device: /dev/video11
+  # 输入帧总宽度，左右图像水平拼接时每路宽度为该值的一半。
   width: 3840
+  # 输入帧高度。
   height: 1080
+  # 期望采集帧率。
   fps: 60
+  # 双目标定文件路径，用于读取内参、外参和基线等 camchain 参数。
   camchain: ../stereo-camchain.yaml
+  # OpenCV 显示窗口标题。
   window_name: V4L2 SGBM Viewer
 
+# 输出参数。
 output:
-  save_dir: ../build/depth_hh_256_wls
+  # 保存深度或视差结果的目录。
+  save_dir: ../build/output
 
+# StereoSGBM 与后处理参数。
 sgbm:
+  # SGBM 计算模式，可选值取决于程序支持，例如 3way。
   mode: "3way"
+  # 最小视差值。
   min_disparity: 0
+  # 视差搜索范围，必须为 16 的倍数。
   num_disparities: 256
+  # 匹配块大小，通常为奇数。
   block_size: 5
+  # 唯一性约束比例，数值越大匹配越严格。
   uniqueness_ratio: 5
+  # 斑点噪声过滤窗口大小，0 表示关闭该过滤。
   speckle_window_size: 0
+  # 斑点噪声过滤允许的视差变化范围。
   speckle_range: 8
+  # 左右一致性检查的最大允许差异。
   disp12_max_diff: 3
+  # 预滤波截断值。
   pre_filter_cap: 31
+  # 中值滤波核大小，0 表示关闭。
   median_blur: 0
+  # 处理或显示缩放比例。
   scale: 0.5
-  wls_filter: true
-  wls_lambda: 8000
-  wls_sigma_color: 1.5
+  # WLS 视差后处理滤波。
+  wls_filter:
+    # 是否启用 WLS 滤波。
+    enabled: false
+    # WLS 平滑强度，数值越大越平滑。
+    lambda: 8000
+    # WLS 颜色敏感度，影响边缘保留效果。
+    sigma_color: 1.5

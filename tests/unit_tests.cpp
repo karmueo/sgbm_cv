@@ -163,6 +163,161 @@ void testParseArgsRejectsInvalidInteger() {
     });
 }
 
+void testParseArgsReadsConfigFile() {
+    const auto root = makeTempDir("sgbm_unit_batch_config");
+    const auto config = root / "batch.yml";
+    writeTextFile(config,
+                  "batch:\n"
+                  "  input: images\n"
+                  "  camchain: calibration/stereo.yml\n"
+                  "output:\n"
+                  "  dir: results\n"
+                  "  save_rectified_pairs: true\n"
+                  "  save_point_clouds: 1\n"
+                  "  point_cloud_min_depth: 0.25\n"
+                  "  point_cloud_max_depth: 4.5\n"
+                  "  point_cloud_edge_margin: 3\n"
+                  "  point_cloud_min_component_area: 128\n"
+                  "sgbm:\n"
+                  "  mode: hh\n"
+                  "  min_disparity: 1\n"
+                  "  num_disparities: 32\n"
+                  "  block_size: 7\n"
+                  "  p1: 100\n"
+                  "  p2: 400\n"
+                  "  uniqueness_ratio: 12\n"
+                  "  speckle_window_size: 80\n"
+                  "  speckle_range: 3\n"
+                  "  disp12_max_diff: 2\n"
+                  "  pre_filter_cap: 21\n"
+                  "  median_blur: 3\n"
+                  "  scale: 0.5\n"
+                  "  wls_filter:\n"
+                  "    enabled: false\n"
+                  "    lambda: 9000\n"
+                  "    sigma_color: 2.0\n");
+    const std::string config_path = config.string();
+    const char* argv[] = {"stereo_sgbm_3way", "--config", config_path.c_str()};
+
+    const sgbm_app::Options options = sgbm_app::parseArgs(3, const_cast<char**>(argv));
+
+    require(options.input_dir == (root / "images").string(), "config input path should resolve");
+    require(options.camchain_path == (root / "calibration/stereo.yml").string(),
+            "config camchain path should resolve");
+    require(options.output_dir == (root / "results").string(),
+            "config output path should resolve");
+    require(options.save_rectified_pairs, "config should enable rectified pair output");
+    require(options.save_point_clouds, "config should enable point cloud output");
+    require(options.point_cloud_min_depth == 0.25, "config point cloud min depth should parse");
+    require(options.point_cloud_max_depth == 4.5, "config point cloud max depth should parse");
+    require(options.point_cloud_edge_margin == 3, "config point cloud margin should parse");
+    require(options.point_cloud_min_component_area == 128,
+            "config point cloud area should parse");
+    require(options.mode == "hh", "config mode should parse");
+    require(options.min_disparity == 1, "config min disparity should parse");
+    require(options.num_disparities == 32, "config num disparities should parse");
+    require(options.block_size == 7, "config block size should parse");
+    require(options.p1 == 100, "config P1 should parse");
+    require(options.p2 == 400, "config P2 should parse");
+    require(options.uniqueness_ratio == 12, "config uniqueness ratio should parse");
+    require(options.speckle_window_size == 80, "config speckle window should parse");
+    require(options.speckle_range == 3, "config speckle range should parse");
+    require(options.disp12_max_diff == 2, "config disp12 max diff should parse");
+    require(options.pre_filter_cap == 21, "config pre-filter cap should parse");
+    require(options.median_blur == 3, "config median blur should parse");
+    require(options.scale == 0.5, "config scale should parse");
+    require(!options.wls_filter, "config WLS filter should parse");
+    require(options.wls_lambda == 9000.0, "config WLS lambda should parse");
+    require(options.wls_sigma_color == 2.0, "config WLS sigma color should parse");
+
+    std::filesystem::remove_all(root);
+}
+
+void testParseArgsCommandLineOverridesConfigFile() {
+    const auto root = makeTempDir("sgbm_unit_batch_config_override");
+    const auto config = root / "batch.yml";
+    writeTextFile(config,
+                  "%YAML:1.0\n"
+                  "batch:\n"
+                  "  input: images\n"
+                  "output:\n"
+                  "  dir: results\n"
+                  "sgbm:\n"
+                  "  num_disparities: 32\n");
+    const std::string config_path = config.string();
+    const char* argv[] = {"stereo_sgbm_3way", "--config", config_path.c_str(),
+                          "--input", "cli-images", "--output", "cli-results",
+                          "--num-disparities", "64"};
+
+    const sgbm_app::Options options =
+        sgbm_app::parseArgs(static_cast<int>(sizeof(argv) / sizeof(argv[0])),
+                            const_cast<char**>(argv));
+
+    require(options.input_dir == "cli-images", "CLI input should override config");
+    require(options.output_dir == "cli-results", "CLI output should override config");
+    require(options.num_disparities == 64, "CLI SGBM option should override config");
+
+    std::filesystem::remove_all(root);
+}
+
+void testParseArgsConfigRejectsUnknownField() {
+    const auto root = makeTempDir("sgbm_unit_batch_config_unknown");
+    const auto config = root / "batch.yml";
+    writeTextFile(config,
+                  "%YAML:1.0\n"
+                  "batch:\n"
+                  "  unknown: 1\n");
+    const std::string config_path = config.string();
+    const char* argv[] = {"stereo_sgbm_3way", "--config", config_path.c_str()};
+
+    expectThrowsWith("unknown config field: batch.unknown", [&] {
+        (void)sgbm_app::parseArgs(3, const_cast<char**>(argv));
+    });
+
+    std::filesystem::remove_all(root);
+}
+
+void testParseArgsRejectsMissingConfigFile() {
+    const char* argv[] = {"stereo_sgbm_3way", "--config", "missing-batch.yml"};
+
+    expectThrowsWith("failed to read config: missing-batch.yml", [&] {
+        (void)sgbm_app::parseArgs(3, const_cast<char**>(argv));
+    });
+}
+
+void testParseArgsConfigRejectsInvalidType() {
+    const auto root = makeTempDir("sgbm_unit_batch_config_type");
+    const auto config = root / "batch.yml";
+    writeTextFile(config,
+                  "%YAML:1.0\n"
+                  "sgbm:\n"
+                  "  num_disparities: bad\n");
+    const std::string config_path = config.string();
+    const char* argv[] = {"stereo_sgbm_3way", "--config", config_path.c_str()};
+
+    expectThrowsWith("config field sgbm.num_disparities must be an integer", [&] {
+        (void)sgbm_app::parseArgs(3, const_cast<char**>(argv));
+    });
+
+    std::filesystem::remove_all(root);
+}
+
+void testParseArgsRejectsDuplicateConfigOption() {
+    const char* argv[] = {"stereo_sgbm_3way", "--config", "a.yml", "--config", "b.yml"};
+
+    expectThrowsWith("--config may only be specified once", [&] {
+        (void)sgbm_app::parseArgs(5, const_cast<char**>(argv));
+    });
+}
+
+void testParseArgsRejectsEmptyConfigOption() {
+    const char* argv[] = {"stereo_sgbm_3way", "--config", ""};
+
+    expectThrowsWith("--config must not be empty", [&] {
+        (void)sgbm_app::parseArgs(3, const_cast<char**>(argv));
+    });
+}
+
 void testImageNameParsing() {
     const auto left = sgbm_app::parseImageName(std::filesystem::path("left_0007.png"));
     assert(left.side == "left");
@@ -645,9 +800,10 @@ void testV4l2SgbmViewerParsesConfigFile() {
                   "  pre_filter_cap: 21\n"
                   "  median_blur: 3\n"
                   "  scale: 0.5\n"
-                  "  wls_filter: 1\n"
-                  "  wls_lambda: 9000\n"
-                  "  wls_sigma_color: 2.0\n");
+                  "  wls_filter:\n"
+                  "    enabled: 1\n"
+                  "    lambda: 9000\n"
+                  "    sigma_color: 2.0\n");
     const std::string config_path = config.string();
     const char* argv[] = {"v4l2_sgbm_viewer", "--config", config_path.c_str()};
 
@@ -866,6 +1022,13 @@ int main() {
     testParseArgsRejectsInvalidInteger();
     testParseArgsEnablesPointCloudOutput();
     testParseArgsPointCloudFilteringAndWlsOptions();
+    testParseArgsReadsConfigFile();
+    testParseArgsCommandLineOverridesConfigFile();
+    testParseArgsConfigRejectsUnknownField();
+    testParseArgsRejectsMissingConfigFile();
+    testParseArgsConfigRejectsInvalidType();
+    testParseArgsRejectsDuplicateConfigOption();
+    testParseArgsRejectsEmptyConfigOption();
     testImageNameParsing();
     testDiscoverStereoPairsDetectsMissingRight();
     testDiscoverStereoPairsSupportsSingleSampleDirectory();
