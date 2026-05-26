@@ -12,13 +12,13 @@ find_package(OpenCV REQUIRED
 )
 
 add_library(stereo_sgbm_core STATIC
-    src/options.cpp
-    src/config_file.cpp
-    src/stereo_io.cpp
-    src/camchain.cpp
-    src/processing.cpp
-    src/point_cloud.cpp
-    src/pipeline.cpp
+    src/common/camchain.cpp
+    src/common/config_file.cpp
+    src/common/processing.cpp
+    src/stereo_sgbm_3way/options.cpp
+    src/stereo_sgbm_3way/pipeline.cpp
+    src/stereo_sgbm_3way/point_cloud.cpp
+    src/stereo_sgbm_3way/stereo_io.cpp
 )
 
 target_include_directories(stereo_sgbm_core
@@ -33,10 +33,10 @@ if(OpenCV_ximgproc_FOUND)
 endif()
 
 add_library(v4l2_viewer_support STATIC
-    src/realtime_sgbm_processor.cpp
-    src/v4l2_sgbm_viewer_options.cpp
-    src/v4l2_viewer_options.cpp
-    src/v4l2_stereo_rectifier.cpp
+    src/v4l2_common/v4l2_stereo_rectifier.cpp
+    src/v4l2_common/v4l2_viewer_options.cpp
+    src/v4l2_sgbm_viewer/realtime_sgbm_processor.cpp
+    src/v4l2_sgbm_viewer/v4l2_sgbm_viewer_options.cpp
 )
 
 target_include_directories(v4l2_viewer_support
@@ -47,19 +47,19 @@ target_include_directories(v4l2_viewer_support
 target_link_libraries(v4l2_viewer_support PUBLIC stereo_sgbm_core)
 
 add_executable(stereo_sgbm_3way
-    src/stereo_sgbm_3way.cpp
+    src/stereo_sgbm_3way/main.cpp
 )
 
 target_link_libraries(stereo_sgbm_3way PRIVATE stereo_sgbm_core)
 
 add_executable(v4l2_mjpeg_viewer
-    src/v4l2_mjpeg_viewer.cpp
+    src/v4l2_mjpeg_viewer/main.cpp
 )
 
 target_link_libraries(v4l2_mjpeg_viewer PRIVATE v4l2_viewer_support ${OpenCV_LIBS})
 
 add_executable(v4l2_sgbm_viewer
-    src/v4l2_sgbm_viewer.cpp
+    src/v4l2_sgbm_viewer/main.cpp
 )
 
 target_link_libraries(v4l2_sgbm_viewer PRIVATE v4l2_viewer_support ${OpenCV_LIBS})

@@ -3,8 +3,8 @@
  * @brief 批处理 StereoSGBM 应用程序入口。
  */
 
-#include "sgbm_app/options.hpp"
-#include "sgbm_app/pipeline.hpp"
+#include "sgbm_app/stereo_sgbm_3way/options.hpp"
+#include "sgbm_app/stereo_sgbm_3way/pipeline.hpp"
 
 #include <exception>
 #include <iostream>

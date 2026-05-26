@@ -3,10 +3,10 @@
  * @brief 批处理 StereoSGBM 的命令行解析实现。
  */
 
-#include "sgbm_app/options.hpp"
+#include "sgbm_app/stereo_sgbm_3way/options.hpp"
 
-#include "sgbm_app/config_file.hpp"
-#include "sgbm_app/processing.hpp"
+#include "sgbm_app/common/config_file.hpp"
+#include "sgbm_app/common/processing.hpp"
 
 #include <cmath>
 #include <cstdlib>
@@ -14,8 +14,6 @@
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
-
-#include <opencv2/calib3d.hpp>
 
 namespace sgbm_app {
 namespace {
@@ -109,6 +107,31 @@ bool parseDouble(const std::string& text, double& value) {
     } catch (const std::exception&) {
         return false;
     }
+}
+
+SgbmParameters sgbmParametersFromOptions(const Options& options) {
+    SgbmParameters parameters;
+    parameters.mode = options.mode;
+    parameters.min_disparity = options.min_disparity;
+    parameters.num_disparities = options.num_disparities;
+    parameters.block_size = options.block_size;
+    parameters.p1 = options.p1;
+    parameters.p2 = options.p2;
+    parameters.uniqueness_ratio = options.uniqueness_ratio;
+    parameters.speckle_window_size = options.speckle_window_size;
+    parameters.speckle_range = options.speckle_range;
+    parameters.disp12_max_diff = options.disp12_max_diff;
+    parameters.pre_filter_cap = options.pre_filter_cap;
+    parameters.median_blur = options.median_blur;
+    parameters.scale = options.scale;
+    parameters.wls_filter = options.wls_filter;
+    parameters.wls_lambda = options.wls_lambda;
+    parameters.wls_sigma_color = options.wls_sigma_color;
+    return parameters;
+}
+
+cv::Ptr<cv::StereoSGBM> createMatcher(const Options& options) {
+    return createMatcher(sgbmParametersFromOptions(options));
 }
 
 namespace {
@@ -440,22 +463,6 @@ Options parseArgs(int argc, char** argv) {
 
     parseCliOptions(argc, argv, CliParseMode::apply_options, options, discovery);
     return options;
-}
-
-int modeValue(const std::string& mode) {
-    if (mode == "sgbm") {
-        return cv::StereoSGBM::MODE_SGBM;
-    }
-    if (mode == "3way") {
-        return cv::StereoSGBM::MODE_SGBM_3WAY;
-    }
-    if (mode == "hh") {
-        return cv::StereoSGBM::MODE_HH;
-    }
-    if (mode == "hh4") {
-        return cv::StereoSGBM::MODE_HH4;
-    }
-    throw std::runtime_error("--mode must be one of: sgbm, 3way, hh, hh4");
 }
 
 void validateOptions(const Options& options) {

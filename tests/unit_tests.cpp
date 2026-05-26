@@ -10,16 +10,16 @@
 #include <opencv2/core.hpp>
 #include <opencv2/imgcodecs.hpp>
 
-#include "sgbm_app/camchain.hpp"
-#include "sgbm_app/options.hpp"
-#include "sgbm_app/pipeline.hpp"
-#include "sgbm_app/point_cloud.hpp"
-#include "sgbm_app/processing.hpp"
-#include "sgbm_app/realtime_sgbm_processor.hpp"
-#include "sgbm_app/stereo_io.hpp"
-#include "sgbm_app/v4l2_stereo_rectifier.hpp"
-#include "sgbm_app/v4l2_viewer_options.hpp"
-#include "sgbm_app/v4l2_sgbm_viewer_options.hpp"
+#include "sgbm_app/common/camchain.hpp"
+#include "sgbm_app/stereo_sgbm_3way/options.hpp"
+#include "sgbm_app/stereo_sgbm_3way/pipeline.hpp"
+#include "sgbm_app/stereo_sgbm_3way/point_cloud.hpp"
+#include "sgbm_app/common/processing.hpp"
+#include "sgbm_app/v4l2_sgbm_viewer/realtime_sgbm_processor.hpp"
+#include "sgbm_app/stereo_sgbm_3way/stereo_io.hpp"
+#include "sgbm_app/v4l2_common/v4l2_stereo_rectifier.hpp"
+#include "sgbm_app/v4l2_common/v4l2_viewer_options.hpp"
+#include "sgbm_app/v4l2_sgbm_viewer/v4l2_sgbm_viewer_options.hpp"
 
 namespace {
 

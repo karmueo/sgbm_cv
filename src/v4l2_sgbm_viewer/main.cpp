@@ -3,9 +3,9 @@
  * @brief 实时 V4L2 StereoSGBM 查看器应用程序入口。
  */
 
-#include "sgbm_app/camchain.hpp"
-#include "sgbm_app/realtime_sgbm_processor.hpp"
-#include "sgbm_app/v4l2_sgbm_viewer_options.hpp"
+#include "sgbm_app/common/camchain.hpp"
+#include "sgbm_app/v4l2_sgbm_viewer/realtime_sgbm_processor.hpp"
+#include "sgbm_app/v4l2_sgbm_viewer/v4l2_sgbm_viewer_options.hpp"
 
 #include <algorithm>
 #include <exception>

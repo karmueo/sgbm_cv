@@ -3,9 +3,9 @@
  * @brief MJPEG V4L2 查看器应用程序入口。
  */
 
-#include "sgbm_app/camchain.hpp"
-#include "sgbm_app/v4l2_stereo_rectifier.hpp"
-#include "sgbm_app/v4l2_viewer_options.hpp"
+#include "sgbm_app/common/camchain.hpp"
+#include "sgbm_app/v4l2_common/v4l2_stereo_rectifier.hpp"
+#include "sgbm_app/v4l2_common/v4l2_viewer_options.hpp"
 
 #include <algorithm>
 #include <exception>

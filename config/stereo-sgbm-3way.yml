@@ -31,9 +31,9 @@ sgbm:
   # 最小视差。
   min_disparity: 0
   # 视差搜索范围，必须为 16 的正整数倍。
-  num_disparities: 128
+  num_disparities: 256
   # 匹配窗口大小，必须为大于等于 3 的奇数。
-  block_size: 3
+  block_size: 5
   # 视差小变化的平滑惩罚项；可按需删除以使用默认值。
   p1: 200
   # 视差大变化的平滑惩罚项；通常应大于或等于 p1。
@@ -55,8 +55,8 @@ sgbm:
   # OpenCV ximgproc WLS 视差滤波。
   wls_filter:
     # 是否启用 WLS 视差滤波。
-    enabled: false
+    enabled: true
     # WLS 平滑强度。
-    lambda: 8000
+    lambda: 50000
     # WLS 颜色边缘保持强度。
-    sigma_color: 1.5
+    sigma_color: 0.3

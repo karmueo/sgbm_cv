@@ -5,12 +5,12 @@
 
 #pragma once
 
-#include "sgbm_app/camchain.hpp"
-#include "sgbm_app/options.hpp"
+#include "sgbm_app/common/camchain.hpp"
 
 #include <opencv2/calib3d.hpp>
 #include <opencv2/core.hpp>
 
+#include <optional>
 #include <string>
 
 namespace sgbm_app {
@@ -54,16 +54,16 @@ struct SgbmParameters {
 };
 
 /**
- * @brief 将批处理选项转换为 SGBM 参数。
- * @param options 批处理选项。
- * @return SGBM 参数集。
- */
-SgbmParameters sgbmParametersFromOptions(const Options& options);
-/**
  * @brief 校验 StereoSGBM 参数。
  * @param parameters 待校验参数。
  */
 void validateSgbmParameters(const SgbmParameters& parameters);
+/**
+ * @brief 将模式名称转换为对应的 OpenCV StereoSGBM 模式。
+ * @param mode 模式名称。
+ * @return OpenCV 模式常量。
+ */
+int modeValue(const std::string& mode);
 /**
  * @brief 计算指定缩放比例下的处理图像尺寸。
  * @param image_size 输入图像尺寸。
@@ -113,12 +113,6 @@ cv::Mat makeSideBySideStereoPair(const cv::Mat& left, const cv::Mat& right);
  * @return 已配置的匹配器。
  */
 cv::Ptr<cv::StereoSGBM> createMatcher(const SgbmParameters& parameters);
-/**
- * @brief 依据批处理选项创建 StereoSGBM 匹配器。
- * @param options 批处理选项。
- * @return 已配置的匹配器。
- */
-cv::Ptr<cv::StereoSGBM> createMatcher(const Options& options);
 /**
  * @brief 将归一化视差值映射为 BGR 颜色。
  * @param value 取值范围为 [0, 1] 的归一化数值。

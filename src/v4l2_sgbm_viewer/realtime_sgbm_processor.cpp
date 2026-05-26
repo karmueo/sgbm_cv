@@ -3,7 +3,7 @@
  * @brief V4L2 拼接帧的实时 StereoSGBM 处理实现。
  */
 
-#include "sgbm_app/realtime_sgbm_processor.hpp"
+#include "sgbm_app/v4l2_sgbm_viewer/realtime_sgbm_processor.hpp"
 
 #include <chrono>
 #include <stdexcept>

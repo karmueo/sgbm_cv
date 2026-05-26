@@ -3,12 +3,12 @@
  * @brief 批量双目处理管线实现。
  */
 
-#include "sgbm_app/pipeline.hpp"
+#include "sgbm_app/stereo_sgbm_3way/pipeline.hpp"
 
-#include "sgbm_app/camchain.hpp"
-#include "sgbm_app/point_cloud.hpp"
-#include "sgbm_app/processing.hpp"
-#include "sgbm_app/stereo_io.hpp"
+#include "sgbm_app/common/camchain.hpp"
+#include "sgbm_app/stereo_sgbm_3way/point_cloud.hpp"
+#include "sgbm_app/common/processing.hpp"
+#include "sgbm_app/stereo_sgbm_3way/stereo_io.hpp"
 
 #include <algorithm>
 #include <chrono>

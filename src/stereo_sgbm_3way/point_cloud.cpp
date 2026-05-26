@@ -3,7 +3,7 @@
  * @brief 由视差图生成 PLY 点云的实现。
  */
 
-#include "sgbm_app/point_cloud.hpp"
+#include "sgbm_app/stereo_sgbm_3way/point_cloud.hpp"
 
 #include <cmath>
 #include <fstream>

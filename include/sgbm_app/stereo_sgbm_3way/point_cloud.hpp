@@ -5,7 +5,7 @@
 
 #pragma once
 
-#include "sgbm_app/camchain.hpp"
+#include "sgbm_app/common/camchain.hpp"
 
 #include <filesystem>
 #include <string>

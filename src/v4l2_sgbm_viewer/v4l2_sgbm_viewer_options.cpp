@@ -3,9 +3,9 @@
  * @brief 实时 V4L2 StereoSGBM 查看器的命令行和配置文件解析实现。
  */
 
-#include "sgbm_app/v4l2_sgbm_viewer_options.hpp"
+#include "sgbm_app/v4l2_sgbm_viewer/v4l2_sgbm_viewer_options.hpp"
 
-#include "sgbm_app/config_file.hpp"
+#include "sgbm_app/common/config_file.hpp"
 
 #include <filesystem>
 #include <ostream>

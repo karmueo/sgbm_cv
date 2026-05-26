@@ -3,7 +3,7 @@
  * @brief MJPEG V4L2 查看器的命令行解析实现。
  */
 
-#include "sgbm_app/v4l2_viewer_options.hpp"
+#include "sgbm_app/v4l2_common/v4l2_viewer_options.hpp"
 
 #include <ostream>
 #include <stdexcept>

@@ -3,7 +3,7 @@
  * @brief YAML 配置文件解析辅助工具实现。
  */
 
-#include "sgbm_app/config_file.hpp"
+#include "sgbm_app/common/config_file.hpp"
 
 #include <algorithm>
 #include <fstream>

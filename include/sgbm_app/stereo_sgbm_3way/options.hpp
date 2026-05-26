@@ -5,6 +5,8 @@
 
 #pragma once
 
+#include "sgbm_app/common/processing.hpp"
+
 #include <optional>
 #include <ostream>
 #include <string>
@@ -95,11 +97,17 @@ bool parseInt(const std::string& text, int& value);
  */
 bool parseDouble(const std::string& text, double& value);
 /**
- * @brief 将模式名称转换为对应的 OpenCV StereoSGBM 模式。
- * @param mode 模式名称。
- * @return OpenCV 模式常量。
+ * @brief 将批处理选项转换为 SGBM 参数。
+ * @param options 批处理选项。
+ * @return SGBM 参数集。
  */
-int modeValue(const std::string& mode);
+SgbmParameters sgbmParametersFromOptions(const Options& options);
+/**
+ * @brief 依据批处理选项创建 StereoSGBM 匹配器。
+ * @param options 批处理选项。
+ * @return 已配置的匹配器。
+ */
+cv::Ptr<cv::StereoSGBM> createMatcher(const Options& options);
 /**
  * @brief 校验批处理选项。
  * @param options 待校验的选项。

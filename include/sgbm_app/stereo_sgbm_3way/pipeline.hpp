@@ -5,7 +5,7 @@
 
 #pragma once
 
-#include "sgbm_app/options.hpp"
+#include "sgbm_app/stereo_sgbm_3way/options.hpp"
 
 #include <ostream>
 #include <vector>
