@@ -1,8 +1,9 @@
 # StereoSGBM 双目视差应用
 
-这是一个基于 OpenCV `StereoSGBM` 的 C++ 双目视差项目。仓库包含三个可执行程序：
+这是一个基于 OpenCV `StereoSGBM` 的 C++ 双目视差项目。仓库包含四个可执行程序：
 
 - `stereo_sgbm_3way`：离线批处理左右图，生成彩色视差图、可选校正图和 PLY 点云。
+- `stereo_sgbm_opencl`：OpenCL 加速可行性程序，复用离线批处理输入输出流程，并支持和 OpenCV `StereoSGBM` 做速度、误差对比。
 - `v4l2_mjpeg_viewer`：打开 V4L2 MJPEG 摄像头并预览，可选使用 camchain 做实时双目校正。
 - `v4l2_sgbm_viewer`：打开 V4L2 MJPEG 双目流，实时校正、计算并显示 SGBM 视差图，可选保存当前帧结果。
 
@@ -44,6 +45,7 @@ Examples/data/teddy/ground.png
 - CMake
 - C++17 编译器
 - OpenCV，至少需要 `core`、`imgcodecs`、`imgproc`、`calib3d`
+- OpenCL 头文件和 ICD loader，用于构建 `stereo_sgbm_opencl`
 
 如果需要使用 `--wls-filter`，还需要安装 OpenCV contrib 中的 `ximgproc` 模块。Ubuntu / Armbian 可使用：
 
@@ -60,6 +62,12 @@ pkg-config --libs opencv4 | tr ' ' '\n' | grep ximgproc
 
 点云输出不需要额外安装 PCL、Open3D 或其他点云库；程序使用 OpenCV `calib3d` 生成通用 ASCII PLY 文件。若要查看 `point_cloud_<index>.ply`，可使用 CloudCompare、MeshLab 或 Open3D 等外部工具，这些工具不是编译本项目的必需依赖。
 
+在 RK3576 Panfrost/Rusticl 环境中测试 OpenCL GPU 时，需要让 Rusticl 暴露 Panfrost 设备：
+
+```bash
+export RUSTICL_ENABLE=panfrost
+```
+
 编译命令：
 
 ```bash
@@ -71,6 +79,15 @@ cmake --build build -j
 
 ```bash
 ctest --test-dir build --output-on-failure
+```
+
+编译完成后会在 `build/` 下生成以下可执行程序：
+
+```text
+build/stereo_sgbm_3way
+build/stereo_sgbm_opencl
+build/v4l2_mjpeg_viewer
+build/v4l2_sgbm_viewer
 ```
 
 ## stereo_sgbm_3way
@@ -329,6 +346,124 @@ depth = fx * baseline / disparity
 - `uniqueness-ratio` 越大，错误匹配更少，但无效区域可能增加。
 - `mode=hh` 通常比 `mode=3way` 更慢，但可能获得更细的视差结果。
 
+## stereo_sgbm_opencl
+
+`stereo_sgbm_opencl` 是 OpenCL 加速可行性程序。它复用 `stereo_sgbm_3way` 的批处理、camchain 校正、缩放、输出和点云参数。除 `prime-gif` 外，其他 OpenCL 后端仍不支持 `--wls-filter`；`prime-gif` 会使用 OpenCV ximgproc generic WLS。程序输出彩色 8-bit 视差图，并可通过 `--compare-opencv` 同时运行 OpenCV `StereoSGBM`，报告 OpenCL 与 OpenCV 的耗时、有效像素、平均绝对误差和 bad-pixel 比例。
+
+### 基本运行
+
+在 RK3576 Panfrost/Rusticl 上运行当前速度优先的金字塔/ROI 后端：
+
+```bash
+RUSTICL_ENABLE=panfrost ./build/stereo_sgbm_opencl \
+  --input Examples/new \
+  --camchain stereo-camchain.yaml \
+  --scale 0.25 \
+  --num-disparities 64 \
+  --block-size 5 \
+  --mode 3way \
+  --opencl-backend sad-pyramid-roi \
+  --compare-opencv \
+  --output build/disparities-new-opencl-pyramid-roi-fast
+```
+
+也可以使用仓库提供的配置文件启动：
+
+```bash
+RUSTICL_ENABLE=panfrost ./build/stereo_sgbm_opencl \
+  --config config/stereo-sgbm-opencl.yml
+```
+
+输出文件示例：
+
+```text
+build/disparities-new-opencl-pyramid-roi-fast/disparity_000001.png
+build/disparities-new-opencl-pyramid-roi-fast/disparity_000002.png
+```
+
+最近一次 `Examples/new` 测试结果：
+
+| 项目 | 结果 |
+| --- | --- |
+| OpenCL 设备 | `rusticl / Mali-G52 r1 (Panfrost) (GPU)` |
+| OpenCL 平均耗时 | `28.459 ms` |
+| OpenCV 平均耗时 | `38.368 ms` |
+| speedup | `1.348x` |
+| pair `000001` | `opencl=41.594 ms`, `opencv=35.496 ms`, `mae=6.347 px`, `bad_pixel_ratio=0.380` |
+| pair `000002` | `opencl=15.324 ms`, `opencv=41.240 ms`, `mae=7.391 px`, `bad_pixel_ratio=0.405` |
+
+这个后端当前偏向速度：可以超过 OpenCV CPU 版本，但有效像素数量和精度会下降。它适合验证 RK3576 GPU 加速上限，不适合作为和 OpenCV `StereoSGBM` 同精度替代。
+
+### 使用 Examples/new 生成视差图和点云
+
+下面命令使用 `prime-gif` 后端处理 `Examples/new`，同时输出彩色视差图和 PLY 点云。RK3576 GPU 环境可在命令前加 `RUSTICL_ENABLE=panfrost`；没有可用 GPU 时可保留 `--allow-cpu-opencl` 走 CPU OpenCL fallback。
+
+```bash
+./build/stereo_sgbm_opencl \
+  --input Examples/new \
+  --output build/new-prime-gif-output \
+  --camchain stereo-camchain.yaml \
+  --opencl-backend prime-gif \
+  --allow-cpu-opencl \
+  --prime-subsample-rate 4 \
+  --prime-postprocess none \
+  --num-disparities 64 \
+  --scale 0.25 \
+  --save-point-clouds \
+  --point-cloud-max-depth 5
+```
+
+本地最近一次运行生成：
+
+```text
+build/new-prime-gif-output/disparity_000001.png
+build/new-prime-gif-output/disparity_000002.png
+build/new-prime-gif-output/point_cloud_000001.ply
+build/new-prime-gif-output/point_cloud_000002.ply
+```
+
+输出视差图尺寸为 `480x270`；点云顶点数分别为 `25314` 和 `15075`。这次运行设备为 `Portable Computing Language / cpu--cortex-a53 (CPU)`，平均 OpenCL matcher 耗时约 `2430.501 ms`。
+
+### OpenCL 后端
+
+| 后端 | 说明 | 适用场景 |
+| --- | --- | --- |
+| `sad-parallel` | OpenCL SAD cost volume + WTA 选择，作为基础并行版本。 | 基准测试。 |
+| `sad-naive` | 单 kernel 直接搜索全部视差。 | 对照和调试。 |
+| `census-parallel` | Census/Hamming WTA，当前支持 `block-size <= 5`。 | 光照变化鲁棒性实验。 |
+| `sad-sgm2` | SAD cost volume + 水平双路径 SGM 式聚合。 | 更接近 SGBM 精度的实验；因为路径递推存在行内串行依赖，当前速度较慢。 |
+| `sad-pyramid-roi` | 半分辨率粗匹配预测 ROI，中间视差上采样后在全分辨率小窗口 refine。 | 速度优先实验；当前最快，但精度有明显代价。 |
+| `sad-tile` | 使用 workgroup local memory 缓存左右图 tile，并直接生成完整 SAD 代价体。 | GPU tile/local-memory cost aggregation 实验；当前在 RK3576 Panfrost 上慢于 OpenCV。 |
+| `sad-pyramid-roi-fallback` | 在 `sad-pyramid-roi` 基础上，对粗层低置信区域在全分辨率 fallback 到全范围搜索。 | 精度补偿实验；当前 fallback 成本较高，速度慢于 OpenCV。 |
+| `prime-gif` | 参考 PRiMEStereoMatch 的 GIF OpenCL 流水线：颜色/梯度代价体、代价体滤波、左右 WTA、亚像素细化和可选后处理。 | 需要彩色 guide、左右视差或 `--wls-filter` 的 PRiME/GIF 对齐实验。 |
+
+常用参数：
+
+| 参数 | 含义 |
+| --- | --- |
+| `--config PATH` | 读取 YAML 配置文件；命令行参数会覆盖配置文件中的同名字段。 |
+| `--opencl-platform NAME_OR_INDEX` | 按平台索引或名称子串选择 OpenCL platform。 |
+| `--opencl-device NAME_OR_INDEX` | 按设备索引或名称子串选择 OpenCL device。 |
+| `--opencl-backend NAME` | 选择后端，默认 `sad-parallel`。 |
+| `--allow-cpu-opencl` | 没有 GPU 时允许使用 CPU OpenCL 设备。默认拒绝 CPU fallback。 |
+| `--compare-opencv` | 同时运行 OpenCV `StereoSGBM` 并打印速度、误差对比。 |
+| `--report PATH` | 将可行性报告写入文本文件。 |
+| `--prime-subsample-rate N` | `prime-gif` 代价体滤波下采样倍率，可选 `2`、`4`、`8`，默认 `8`。 |
+| `--prime-output-side SIDE` | `prime-gif` 输出侧，`both` 或 `left_only`；开启 `--wls-filter` 时强制 `both`。 |
+| `--prime-postprocess MODE` | `prime-gif` 后处理，`joint_wmf` 或 `none`。 |
+| `--prime-pp-radius N` | `prime-gif` JointWMF 后处理半径，默认 `9`。 |
+| `--prime-no-subpixel` | 禁用 `prime-gif` WTA 后的亚像素细化。 |
+
+`--wls-filter` 只对 `prime-gif` 开放，会使用 OpenCV ximgproc 的 generic WLS，并要求生成右视差图。其他 OpenCL 后端仍会拒绝 `--wls-filter`。
+
+如果运行时报 `no GPU OpenCL device found`，先确认 OpenCL ICD 和 Rusticl/Panfrost 是否可见：
+
+```bash
+RUSTICL_ENABLE=panfrost clinfo
+```
+
+OpenCL 配置文件使用 `batch`、`output`、`sgbm` 和 `opencl` 四组字段。`batch`、`output`、`sgbm` 和 `stereo_sgbm_3way` 保持一致；`opencl` 组包含 GPU 选择、后端、OpenCV 对照和报告路径。`opencl.prime` 可配置 `prime-gif` 的 `subsample_rate`、`output_side`、`postprocess`、`pp_radius` 和 `subpixel`。配置文件中的相对路径按配置文件所在目录解析。
+
 ## v4l2_mjpeg_viewer
 
 `v4l2_mjpeg_viewer` 是 V4L2 MJPEG 摄像头预览程序。它使用 OpenCV GStreamer 后端打开设备并显示视频；当设备输出为左右横向拼接的双目帧时，也可以传入 Kalibr camchain 做实时去畸变和极线校正。
@@ -555,6 +690,7 @@ V4L2 MJPEG -> BGR 拼接帧 -> 拆分左右图 -> 去畸变/极线校正 -> 灰�
 
 ```bash
 ./build/stereo_sgbm_3way --help
+./build/stereo_sgbm_opencl --help
 ./build/v4l2_mjpeg_viewer --help
 ./build/v4l2_sgbm_viewer --help
 ```

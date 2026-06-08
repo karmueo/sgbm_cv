@@ -10,11 +10,15 @@ find_package(OpenCV REQUIRED
     COMPONENTS core imgcodecs imgproc calib3d highgui videoio
     OPTIONAL_COMPONENTS ximgproc
 )
+find_package(OpenCL QUIET)
 
 add_library(stereo_sgbm_core STATIC
     src/common/camchain.cpp
     src/common/config_file.cpp
     src/common/processing.cpp
+    src/stereo_sgbm_opencl/opencl_disparity.cpp
+    src/stereo_sgbm_opencl/options.cpp
+    src/stereo_sgbm_opencl/pipeline.cpp
     src/stereo_sgbm_3way/options.cpp
     src/stereo_sgbm_3way/pipeline.cpp
     src/stereo_sgbm_3way/point_cloud.cpp
@@ -30,6 +34,10 @@ target_link_libraries(stereo_sgbm_core PUBLIC ${OpenCV_LIBS})
 
 if(OpenCV_ximgproc_FOUND)
     target_compile_definitions(stereo_sgbm_core PUBLIC SGBM_APP_HAS_XIMGPROC=1)
+endif()
+if(OpenCL_FOUND)
+    target_compile_definitions(stereo_sgbm_core PUBLIC SGBM_APP_HAS_OPENCL=1)
+    target_link_libraries(stereo_sgbm_core PUBLIC OpenCL::OpenCL)
 endif()
 
 add_library(v4l2_viewer_support STATIC
@@ -51,6 +59,12 @@ add_executable(stereo_sgbm_3way
 )
 
 target_link_libraries(stereo_sgbm_3way PRIVATE stereo_sgbm_core)
+
+add_executable(stereo_sgbm_opencl
+    src/stereo_sgbm_opencl/main.cpp
+)
+
+target_link_libraries(stereo_sgbm_opencl PRIVATE stereo_sgbm_core)
 
 add_executable(v4l2_mjpeg_viewer
     src/v4l2_mjpeg_viewer/main.cpp
@@ -93,6 +107,20 @@ if(BUILD_TESTING)
     )
     set_tests_properties(stereo_sgbm_help_smoke PROPERTIES
         PASS_REGULAR_EXPRESSION "--config PATH"
+    )
+
+    add_test(
+        NAME stereo_sgbm_opencl_help_smoke
+        COMMAND stereo_sgbm_opencl --help
+    )
+    set_tests_properties(stereo_sgbm_opencl_help_smoke PROPERTIES
+        PASS_REGULAR_EXPRESSION "--allow-cpu-opencl"
+    )
+
+    add_test(
+        NAME stereo_sgbm_opencl_rejects_wls_smoke
+        COMMAND /usr/bin/env bash -c
+            "output=\"$(${CMAKE_CURRENT_BINARY_DIR}/stereo_sgbm_opencl --wls-filter 2>&1)\"; status=$?; test $status -ne 0 && printf '%s\n' \"$output\" | grep -q -- '--wls-filter is not supported by stereo_sgbm_opencl feasibility backend'"
     )
 
     add_test(

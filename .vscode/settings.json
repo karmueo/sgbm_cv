@@ -14,9 +14,16 @@
   "cmake.debugConfig": {
     "console": "integratedTerminal",
     "cwd": "${workspaceFolder}",
+    "environment": [
+      {
+        "name": "RUSTICL_ENABLE",
+        "value": "panfrost"
+      }
+    ],
     "args": [
       "--config",
-      "config/v4l2-sgbm-viewer.yml"
+    //   "config/stereo-sgbm-3way.yml"
+      "config/stereo-sgbm-opencl.yml"
     ]
   }
 }

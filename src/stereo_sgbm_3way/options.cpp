@@ -271,7 +271,7 @@ void applyConfigFile(const std::string& config_path, Options& options) {
     cv::FileStorage storage = openConfigStorage(config_path);
     const fs::path config_dir = fs::path(config_path).parent_path();
     const cv::FileNode root = storage.root();
-    rejectUnknownFields(root, "root", {"batch", "output", "sgbm"});
+    rejectUnknownFields(root, "root", {"batch", "output", "sgbm", "opencl"});
     applyBatchConfig(root["batch"], config_dir, options);
     applyOutputConfig(root["output"], config_dir, options);
     applySgbmConfig(root["sgbm"], options);

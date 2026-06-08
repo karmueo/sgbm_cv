@@ -11,6 +11,8 @@
 #include <opencv2/imgcodecs.hpp>
 
 #include "sgbm_app/common/camchain.hpp"
+#include "sgbm_app/stereo_sgbm_opencl/opencl_disparity.hpp"
+#include "sgbm_app/stereo_sgbm_opencl/options.hpp"
 #include "sgbm_app/stereo_sgbm_3way/options.hpp"
 #include "sgbm_app/stereo_sgbm_3way/pipeline.hpp"
 #include "sgbm_app/stereo_sgbm_3way/point_cloud.hpp"
@@ -1015,6 +1017,738 @@ void testRealtimeSgbmProcessorRejectsTooWideDisparitySearch() {
     });
 }
 
+void testOpenClOptionsDefaultsAndValidation() {
+    const char* argv[] = {"stereo_sgbm_opencl"};
+    const sgbm_app::OpenClOptions options =
+        sgbm_app::parseOpenClArgs(1, const_cast<char**>(argv));
+
+    assert(options.batch.input_dir == "Examples/stereo");
+    assert(options.batch.output_dir == "disparities-opencl");
+    require(!options.compare_opencv, "OpenCV comparison should be disabled by default");
+    require(!options.allow_cpu_opencl, "CPU OpenCL fallback should be disabled by default");
+    require(options.opencl_platform.empty(), "default OpenCL platform selector should be empty");
+    require(options.opencl_device.empty(), "default OpenCL device selector should be empty");
+    require(options.opencl_backend == "sad-parallel",
+            "default OpenCL backend should be sad-parallel");
+    require(options.prime.subsample_rate == 8, "default PRiME subsample rate should be 8");
+    require(options.prime.output_side == "both", "default PRiME output side should be both");
+    require(options.prime.postprocess == "joint_wmf", "default PRiME postprocess should be JointWMF");
+    require(options.prime.pp_radius == 9, "default PRiME postprocess radius should be 9");
+    require(options.prime.subpixel, "default PRiME subpixel should be enabled");
+    require(options.report_path.empty(), "default report path should be empty");
+    sgbm_app::validateOpenClOptions(options);
+
+    const char* compare_argv[] = {"stereo_sgbm_opencl", "--compare-opencv",
+                                  "--allow-cpu-opencl", "--report", "report.txt",
+                                  "--opencl-platform", "0", "--opencl-device", "cpu",
+                                  "--opencl-backend", "sad-pyramid-roi"};
+    const sgbm_app::OpenClOptions compare_options =
+        sgbm_app::parseOpenClArgs(static_cast<int>(sizeof(compare_argv) / sizeof(compare_argv[0])),
+                                  const_cast<char**>(compare_argv));
+    require(compare_options.compare_opencv, "OpenCV comparison should parse");
+    require(compare_options.allow_cpu_opencl, "CPU OpenCL fallback should parse");
+    require(compare_options.report_path == "report.txt", "report path should parse");
+    require(compare_options.opencl_platform == "0", "platform selector should parse");
+    require(compare_options.opencl_device == "cpu", "device selector should parse");
+    require(compare_options.opencl_backend == "sad-pyramid-roi",
+            "backend selector should parse");
+
+    const char* sgm2_argv[] = {"stereo_sgbm_opencl", "--opencl-backend", "sad-sgm2"};
+    const sgbm_app::OpenClOptions sgm2_options =
+        sgbm_app::parseOpenClArgs(3, const_cast<char**>(sgm2_argv));
+    require(sgm2_options.opencl_backend == "sad-sgm2", "SGM2 backend selector should parse");
+
+    const char* tile_argv[] = {"stereo_sgbm_opencl", "--opencl-backend", "sad-tile"};
+    const sgbm_app::OpenClOptions tile_options =
+        sgbm_app::parseOpenClArgs(3, const_cast<char**>(tile_argv));
+    require(tile_options.opencl_backend == "sad-tile", "tile backend selector should parse");
+
+    const char* prime_argv[] = {"stereo_sgbm_opencl", "--opencl-backend", "prime-gif",
+                                "--prime-subsample-rate", "4",
+                                "--prime-output-side", "left_only",
+                                "--prime-postprocess", "none",
+                                "--prime-pp-radius", "5",
+                                "--prime-no-subpixel",
+                                "--wls-filter"};
+    const sgbm_app::OpenClOptions prime_options =
+        sgbm_app::parseOpenClArgs(static_cast<int>(sizeof(prime_argv) / sizeof(prime_argv[0])),
+                                  const_cast<char**>(prime_argv));
+    require(prime_options.opencl_backend == "prime-gif", "PRiME backend selector should parse");
+    require(prime_options.prime.subsample_rate == 4, "PRiME subsample rate should parse");
+    require(prime_options.prime.output_side == "both",
+            "WLS should force PRiME right-disparity output");
+    require(prime_options.prime.postprocess == "none", "PRiME postprocess should parse");
+    require(prime_options.prime.pp_radius == 5, "PRiME pp radius should parse");
+    require(!prime_options.prime.subpixel, "PRiME no-subpixel flag should parse");
+    require(prime_options.batch.wls_filter, "PRiME backend should allow WLS option");
+
+    const char* invalid_backend_argv[] = {"stereo_sgbm_opencl", "--opencl-backend", "bad"};
+    expectThrowsWith("--opencl-backend must be one of: sad-parallel, sad-naive, "
+                     "census-parallel, sad-sgm2, sad-pyramid-roi, sad-tile, "
+                     "sad-pyramid-roi-fallback, prime-gif",
+                     [&] {
+                         (void)sgbm_app::parseOpenClArgs(
+                             3, const_cast<char**>(invalid_backend_argv));
+                     });
+
+    const char* wls_argv[] = {"stereo_sgbm_opencl", "--wls-filter"};
+    expectThrowsWith("--wls-filter is not supported by stereo_sgbm_opencl feasibility backend", [&] {
+        (void)sgbm_app::parseOpenClArgs(2, const_cast<char**>(wls_argv));
+    });
+
+    const char* invalid_prime_argv[] = {"stereo_sgbm_opencl", "--opencl-backend", "prime-gif",
+                                        "--prime-subsample-rate", "3"};
+    expectThrowsWith("--prime-subsample-rate must be one of: 2, 4, 8", [&] {
+        (void)sgbm_app::parseOpenClArgs(
+            static_cast<int>(sizeof(invalid_prime_argv) / sizeof(invalid_prime_argv[0])),
+            const_cast<char**>(invalid_prime_argv));
+    });
+}
+
+void testOpenClOptionsReadsConfigFileAndCommandLineOverridesIt() {
+    const auto root = makeTempDir("sgbm_unit_opencl_config");
+    const auto config = root / "opencl.yml";
+    writeTextFile(config,
+                  "batch:\n"
+                  "  input: images\n"
+                  "  camchain: calibration/stereo.yml\n"
+                  "output:\n"
+                  "  dir: results\n"
+                  "sgbm:\n"
+                  "  num_disparities: 32\n"
+                  "  block_size: 3\n"
+                  "  scale: 0.5\n"
+                  "opencl:\n"
+                  "  platform: rusticl\n"
+                  "  device: Mali\n"
+                  "  backend: sad-pyramid-roi\n"
+                  "  allow_cpu: true\n"
+                  "  compare_opencv: true\n"
+                  "  report: reports/opencl.txt\n"
+                  "  prime:\n"
+                  "    subsample_rate: 2\n"
+                  "    output_side: left_only\n"
+                  "    postprocess: none\n"
+                  "    pp_radius: 7\n"
+                  "    subpixel: false\n");
+    const std::string config_path = config.string();
+    const char* argv[] = {"stereo_sgbm_opencl", "--config", config_path.c_str(),
+                          "--opencl-backend", "sad-sgm2", "--output", "cli-results"};
+
+    const sgbm_app::OpenClOptions options =
+        sgbm_app::parseOpenClArgs(static_cast<int>(sizeof(argv) / sizeof(argv[0])),
+                                  const_cast<char**>(argv));
+
+    require(options.batch.input_dir == (root / "images").string(),
+            "OpenCL config input path should resolve");
+    require(options.batch.camchain_path == (root / "calibration/stereo.yml").string(),
+            "OpenCL config camchain path should resolve");
+    require(options.batch.output_dir == "cli-results", "CLI output should override config");
+    require(options.batch.num_disparities == 32, "OpenCL config SGBM option should parse");
+    require(options.batch.block_size == 3, "OpenCL config block size should parse");
+    require(options.batch.scale == 0.5, "OpenCL config scale should parse");
+    require(options.opencl_platform == "rusticl", "OpenCL platform should parse from config");
+    require(options.opencl_device == "Mali", "OpenCL device should parse from config");
+    require(options.opencl_backend == "sad-sgm2", "CLI backend should override OpenCL config");
+    require(options.allow_cpu_opencl, "OpenCL CPU fallback should parse from config");
+    require(options.compare_opencv, "OpenCV comparison should parse from config");
+    require(options.report_path == (root / "reports/opencl.txt").string(),
+            "OpenCL report path should resolve relative to config");
+    require(options.prime.subsample_rate == 2, "PRiME config subsample rate should parse");
+    require(options.prime.output_side == "left_only", "PRiME config output side should parse");
+    require(options.prime.postprocess == "none", "PRiME config postprocess should parse");
+    require(options.prime.pp_radius == 7, "PRiME config pp radius should parse");
+    require(!options.prime.subpixel, "PRiME config subpixel flag should parse");
+
+    std::filesystem::remove_all(root);
+}
+
+void testOpenClOptionsConfigRejectsUnknownOpenClField() {
+    const auto root = makeTempDir("sgbm_unit_opencl_config_unknown");
+    const auto config = root / "opencl.yml";
+    writeTextFile(config,
+                  "opencl:\n"
+                  "  backend: sad-pyramid-roi\n"
+                  "  typo: true\n");
+    const std::string config_path = config.string();
+    const char* argv[] = {"stereo_sgbm_opencl", "--config", config_path.c_str()};
+
+    expectThrowsWith("unknown config field: opencl.typo", [&] {
+        (void)sgbm_app::parseOpenClArgs(3, const_cast<char**>(argv));
+    });
+
+    std::filesystem::remove_all(root);
+}
+
+void testOpenClDeviceSelectionRequiresGpuUnlessCpuFallbackIsExplicit() {
+    std::vector<sgbm_app::OpenClDeviceInfo> devices = {
+        {"Portable Computing Language", "cpu--cortex-a53", "CPU", 0, 0},
+        {"Mali Platform", "Mali-G52 MC3", "GPU", 1, 0},
+    };
+
+    sgbm_app::OpenClDeviceRequest request;
+    const sgbm_app::OpenClDeviceInfo selected = sgbm_app::selectOpenClDevice(devices, request);
+    require(selected.device_name == "Mali-G52 MC3", "default selection should prefer GPU");
+
+    devices.pop_back();
+    expectThrowsWith("no GPU OpenCL device found", [&] {
+        (void)sgbm_app::selectOpenClDevice(devices, request);
+    });
+
+    request.allow_cpu = true;
+    const sgbm_app::OpenClDeviceInfo fallback = sgbm_app::selectOpenClDevice(devices, request);
+    require(fallback.device_name == "cpu--cortex-a53", "explicit CPU fallback should select CPU");
+}
+
+void testOpenClMatcherProducesCv16sDisparityWhenRuntimeIsAvailable() {
+    const std::vector<sgbm_app::OpenClDeviceInfo> devices = sgbm_app::listOpenClDevices();
+    sgbm_app::OpenClDeviceRequest request;
+    request.allow_cpu = true;
+    if (devices.empty()) {
+        return;
+    }
+
+    sgbm_app::SgbmParameters parameters;
+    parameters.min_disparity = 0;
+    parameters.num_disparities = 16;
+    parameters.block_size = 5;
+    parameters.uniqueness_ratio = 0;
+    parameters.scale = 1.0;
+    parameters.speckle_window_size = 0;
+    parameters.speckle_range = 0;
+    parameters.disp12_max_diff = -1;
+
+    constexpr int width = 64;
+    constexpr int height = 32;
+    constexpr int shift = 4;
+    cv::Mat left(height, width, CV_8UC1, cv::Scalar(20));
+    cv::Mat right(height, width, CV_8UC1, cv::Scalar(20));
+    for (int row = 0; row < height; ++row) {
+        for (int col = 0; col < width; ++col) {
+            if (col == 32 || col == 33 || (row == 10 && col > 20 && col < 45)) {
+                left.at<uchar>(row, col) = 220;
+            }
+        }
+    }
+    for (int row = 0; row < height; ++row) {
+        for (int col = 0; col < width; ++col) {
+            if (col + shift < width) {
+                right.at<uchar>(row, col) = left.at<uchar>(row, col + shift);
+            }
+        }
+    }
+
+    sgbm_app::OpenClSgbmMatcher matcher(parameters, request);
+    const sgbm_app::OpenClDisparityResult result = matcher.compute(left, right);
+
+    assert(result.disparity.type() == CV_16S);
+    assert(result.disparity.size() == left.size());
+    require(result.compute_milliseconds >= 0.0, "OpenCL compute timing should be non-negative");
+    int matching_pixels = 0;
+    int valid_pixels = 0;
+    for (int row = 8; row < 24; ++row) {
+        for (int col = 28; col < 40; ++col) {
+            const short value = result.disparity.at<short>(row, col);
+            if (value > 0) {
+                ++valid_pixels;
+            }
+            if (std::abs(static_cast<int>(value) - shift * 16) <= 16) {
+                ++matching_pixels;
+            }
+        }
+    }
+    if (valid_pixels <= 0) {
+        throw std::runtime_error("OpenCL matcher should produce valid disparity pixels; valid=" +
+                                 std::to_string(valid_pixels) + ", matching=" +
+                                 std::to_string(matching_pixels));
+    }
+    require(matching_pixels > valid_pixels / 3,
+            "OpenCL matcher should recover the synthetic horizontal shift");
+}
+
+void testOpenClParallelBackendMatchesNaiveBackendWhenRuntimeIsAvailable() {
+    const std::vector<sgbm_app::OpenClDeviceInfo> devices = sgbm_app::listOpenClDevices();
+    if (devices.empty()) {
+        return;
+    }
+
+    sgbm_app::SgbmParameters parameters;
+    parameters.min_disparity = 0;
+    parameters.num_disparities = 16;
+    parameters.block_size = 5;
+    parameters.uniqueness_ratio = 0;
+    parameters.scale = 1.0;
+    parameters.speckle_window_size = 0;
+    parameters.speckle_range = 0;
+    parameters.disp12_max_diff = -1;
+
+    constexpr int width = 64;
+    constexpr int height = 32;
+    constexpr int shift = 4;
+    cv::Mat left(height, width, CV_8UC1, cv::Scalar(20));
+    cv::Mat right(height, width, CV_8UC1, cv::Scalar(20));
+    for (int row = 0; row < height; ++row) {
+        for (int col = 0; col < width; ++col) {
+            if (col == 32 || col == 33 || (row == 10 && col > 20 && col < 45)) {
+                left.at<uchar>(row, col) = 220;
+            }
+        }
+    }
+    for (int row = 0; row < height; ++row) {
+        for (int col = 0; col < width; ++col) {
+            if (col + shift < width) {
+                right.at<uchar>(row, col) = left.at<uchar>(row, col + shift);
+            }
+        }
+    }
+
+    sgbm_app::OpenClDeviceRequest naive_request;
+    naive_request.allow_cpu = true;
+    naive_request.backend = "sad-naive";
+    sgbm_app::OpenClSgbmMatcher naive_matcher(parameters, naive_request);
+    const sgbm_app::OpenClDisparityResult naive = naive_matcher.compute(left, right);
+
+    sgbm_app::OpenClDeviceRequest parallel_request;
+    parallel_request.allow_cpu = true;
+    parallel_request.backend = "sad-parallel";
+    sgbm_app::OpenClSgbmMatcher parallel_matcher(parameters, parallel_request);
+    const sgbm_app::OpenClDisparityResult parallel = parallel_matcher.compute(left, right);
+
+    assert(parallel.disparity.type() == CV_16S);
+    assert(parallel.disparity.size() == left.size());
+    require(parallel.backend == "sad-parallel", "parallel result should report backend");
+    require(parallel.cost_milliseconds >= 0.0, "parallel cost timing should be non-negative");
+    require(parallel.select_milliseconds >= 0.0, "parallel select timing should be non-negative");
+
+    int differences = 0;
+    for (int row = 0; row < height; ++row) {
+        for (int col = 0; col < width; ++col) {
+            if (parallel.disparity.at<short>(row, col) != naive.disparity.at<short>(row, col)) {
+                ++differences;
+            }
+        }
+    }
+    require(differences == 0, "parallel backend should match naive backend on synthetic input");
+}
+
+void testOpenClCensusBackendRecoversSyntheticShiftWhenRuntimeIsAvailable() {
+    const std::vector<sgbm_app::OpenClDeviceInfo> devices = sgbm_app::listOpenClDevices();
+    if (devices.empty()) {
+        return;
+    }
+
+    sgbm_app::SgbmParameters parameters;
+    parameters.min_disparity = 0;
+    parameters.num_disparities = 16;
+    parameters.block_size = 5;
+    parameters.uniqueness_ratio = 0;
+    parameters.scale = 1.0;
+    parameters.speckle_window_size = 0;
+    parameters.speckle_range = 0;
+    parameters.disp12_max_diff = -1;
+
+    constexpr int width = 64;
+    constexpr int height = 32;
+    constexpr int shift = 4;
+    cv::Mat left(height, width, CV_8UC1);
+    cv::Mat right(height, width, CV_8UC1, cv::Scalar(0));
+    for (int row = 0; row < height; ++row) {
+        for (int col = 0; col < width; ++col) {
+            left.at<uchar>(row, col) =
+                static_cast<uchar>((row * 17 + col * 31 + ((row + col) % 7) * 23) % 251);
+        }
+    }
+    for (int row = 0; row < height; ++row) {
+        for (int col = 0; col + shift < width; ++col) {
+            right.at<uchar>(row, col) = left.at<uchar>(row, col + shift);
+        }
+    }
+
+    sgbm_app::OpenClDeviceRequest request;
+    request.allow_cpu = true;
+    request.backend = "census-parallel";
+    sgbm_app::OpenClSgbmMatcher matcher(parameters, request);
+    const sgbm_app::OpenClDisparityResult result = matcher.compute(left, right);
+
+    assert(result.disparity.type() == CV_16S);
+    assert(result.disparity.size() == left.size());
+    require(result.backend == "census-parallel", "census result should report backend");
+
+    int matching_pixels = 0;
+    int valid_pixels = 0;
+    for (int row = 8; row < height - 8; ++row) {
+        for (int col = 18; col < width - 8; ++col) {
+            const short value = result.disparity.at<short>(row, col);
+            if (value > 0) {
+                ++valid_pixels;
+            }
+            if (std::abs(static_cast<int>(value) - shift * 16) <= 16) {
+                ++matching_pixels;
+            }
+        }
+    }
+    require(valid_pixels > 0, "census backend should produce valid disparity pixels");
+    require(matching_pixels > valid_pixels / 3,
+            "census backend should recover the synthetic horizontal shift");
+}
+
+void testOpenClSgm2BackendRecoversSyntheticShiftWhenRuntimeIsAvailable() {
+    const std::vector<sgbm_app::OpenClDeviceInfo> devices = sgbm_app::listOpenClDevices();
+    if (devices.empty()) {
+        return;
+    }
+
+    sgbm_app::SgbmParameters parameters;
+    parameters.min_disparity = 0;
+    parameters.num_disparities = 16;
+    parameters.block_size = 5;
+    parameters.uniqueness_ratio = 0;
+    parameters.scale = 1.0;
+    parameters.speckle_window_size = 0;
+    parameters.speckle_range = 0;
+    parameters.disp12_max_diff = -1;
+    parameters.p1 = 24;
+    parameters.p2 = 96;
+
+    constexpr int width = 80;
+    constexpr int height = 40;
+    constexpr int shift = 5;
+    cv::Mat left(height, width, CV_8UC1);
+    cv::Mat right(height, width, CV_8UC1, cv::Scalar(0));
+    for (int row = 0; row < height; ++row) {
+        for (int col = 0; col < width; ++col) {
+            left.at<uchar>(row, col) =
+                static_cast<uchar>((row * 19 + col * 29 + ((row * col) % 11) * 17) % 251);
+        }
+    }
+    for (int row = 0; row < height; ++row) {
+        for (int col = 0; col + shift < width; ++col) {
+            right.at<uchar>(row, col) = left.at<uchar>(row, col + shift);
+        }
+    }
+
+    sgbm_app::OpenClDeviceRequest request;
+    request.allow_cpu = true;
+    request.backend = "sad-sgm2";
+    sgbm_app::OpenClSgbmMatcher matcher(parameters, request);
+    const sgbm_app::OpenClDisparityResult result = matcher.compute(left, right);
+
+    assert(result.disparity.type() == CV_16S);
+    assert(result.disparity.size() == left.size());
+    require(result.backend == "sad-sgm2", "SGM2 result should report backend");
+
+    int matching_pixels = 0;
+    int valid_pixels = 0;
+    for (int row = 8; row < height - 8; ++row) {
+        for (int col = 20; col < width - 8; ++col) {
+            const short value = result.disparity.at<short>(row, col);
+            if (value > 0) {
+                ++valid_pixels;
+            }
+            if (std::abs(static_cast<int>(value) - shift * 16) <= 16) {
+                ++matching_pixels;
+            }
+        }
+    }
+    require(valid_pixels > 0, "SGM2 backend should produce valid disparity pixels");
+    require(matching_pixels > valid_pixels / 2,
+            "SGM2 backend should recover the synthetic horizontal shift");
+}
+
+void testOpenClPyramidRoiBackendRecoversSyntheticShiftWhenRuntimeIsAvailable() {
+    const std::vector<sgbm_app::OpenClDeviceInfo> devices = sgbm_app::listOpenClDevices();
+    if (devices.empty()) {
+        return;
+    }
+
+    sgbm_app::SgbmParameters parameters;
+    parameters.min_disparity = 0;
+    parameters.num_disparities = 16;
+    parameters.block_size = 5;
+    parameters.uniqueness_ratio = 0;
+    parameters.scale = 1.0;
+    parameters.speckle_window_size = 0;
+    parameters.speckle_range = 0;
+    parameters.disp12_max_diff = -1;
+
+    constexpr int width = 96;
+    constexpr int height = 48;
+    constexpr int shift = 6;
+    cv::Mat left(height, width, CV_8UC1);
+    cv::Mat right(height, width, CV_8UC1, cv::Scalar(0));
+    for (int row = 0; row < height; ++row) {
+        for (int col = 0; col < width; ++col) {
+            left.at<uchar>(row, col) =
+                static_cast<uchar>((row * 13 + col * 37 + ((row + col * 3) % 9) * 21) % 251);
+        }
+    }
+    for (int row = 0; row < height; ++row) {
+        for (int col = 0; col + shift < width; ++col) {
+            right.at<uchar>(row, col) = left.at<uchar>(row, col + shift);
+        }
+    }
+
+    sgbm_app::OpenClDeviceRequest request;
+    request.allow_cpu = true;
+    request.backend = "sad-pyramid-roi";
+    sgbm_app::OpenClSgbmMatcher matcher(parameters, request);
+    const sgbm_app::OpenClDisparityResult result = matcher.compute(left, right);
+
+    assert(result.disparity.type() == CV_16S);
+    assert(result.disparity.size() == left.size());
+    require(result.backend == "sad-pyramid-roi", "pyramid ROI result should report backend");
+
+    int matching_pixels = 0;
+    int valid_pixels = 0;
+    for (int row = 10; row < height - 10; ++row) {
+        for (int col = 24; col < width - 8; ++col) {
+            const short value = result.disparity.at<short>(row, col);
+            if (value > 0) {
+                ++valid_pixels;
+            }
+            if (std::abs(static_cast<int>(value) - shift * 16) <= 16) {
+                ++matching_pixels;
+            }
+        }
+    }
+    require(valid_pixels > 0, "pyramid ROI backend should produce valid disparity pixels");
+    require(matching_pixels > valid_pixels / 2,
+            "pyramid ROI backend should recover the synthetic horizontal shift");
+}
+
+void testOpenClTileBackendMatchesParallelBackendWhenRuntimeIsAvailable() {
+    const std::vector<sgbm_app::OpenClDeviceInfo> devices = sgbm_app::listOpenClDevices();
+    if (devices.empty()) {
+        return;
+    }
+
+    sgbm_app::SgbmParameters parameters;
+    parameters.min_disparity = 0;
+    parameters.num_disparities = 16;
+    parameters.block_size = 5;
+    parameters.uniqueness_ratio = 0;
+    parameters.scale = 1.0;
+    parameters.speckle_window_size = 0;
+    parameters.speckle_range = 0;
+    parameters.disp12_max_diff = -1;
+
+    constexpr int width = 80;
+    constexpr int height = 40;
+    constexpr int shift = 5;
+    cv::Mat left(height, width, CV_8UC1);
+    cv::Mat right(height, width, CV_8UC1, cv::Scalar(0));
+    for (int row = 0; row < height; ++row) {
+        for (int col = 0; col < width; ++col) {
+            left.at<uchar>(row, col) =
+                static_cast<uchar>((row * 23 + col * 17 + ((row + col) % 5) * 31) % 251);
+        }
+    }
+    for (int row = 0; row < height; ++row) {
+        for (int col = 0; col + shift < width; ++col) {
+            right.at<uchar>(row, col) = left.at<uchar>(row, col + shift);
+        }
+    }
+
+    sgbm_app::OpenClDeviceRequest parallel_request;
+    parallel_request.allow_cpu = true;
+    parallel_request.backend = "sad-parallel";
+    sgbm_app::OpenClSgbmMatcher parallel_matcher(parameters, parallel_request);
+    const sgbm_app::OpenClDisparityResult parallel = parallel_matcher.compute(left, right);
+
+    sgbm_app::OpenClDeviceRequest tile_request;
+    tile_request.allow_cpu = true;
+    tile_request.backend = "sad-tile";
+    sgbm_app::OpenClSgbmMatcher tile_matcher(parameters, tile_request);
+    const sgbm_app::OpenClDisparityResult tile = tile_matcher.compute(left, right);
+
+    assert(tile.disparity.type() == CV_16S);
+    assert(tile.disparity.size() == left.size());
+    require(tile.backend == "sad-tile", "tile result should report backend");
+
+    int differences = 0;
+    for (int row = 0; row < height; ++row) {
+        for (int col = 0; col < width; ++col) {
+            if (tile.disparity.at<short>(row, col) !=
+                parallel.disparity.at<short>(row, col)) {
+                ++differences;
+            }
+        }
+    }
+    require(differences == 0, "tile backend should match SAD parallel backend");
+}
+
+void testOpenClPyramidRoiFallbackBackendRecoversSyntheticShiftWhenRuntimeIsAvailable() {
+    const std::vector<sgbm_app::OpenClDeviceInfo> devices = sgbm_app::listOpenClDevices();
+    if (devices.empty()) {
+        return;
+    }
+
+    sgbm_app::SgbmParameters parameters;
+    parameters.min_disparity = 0;
+    parameters.num_disparities = 16;
+    parameters.block_size = 5;
+    parameters.uniqueness_ratio = 0;
+    parameters.scale = 1.0;
+    parameters.speckle_window_size = 0;
+    parameters.speckle_range = 0;
+    parameters.disp12_max_diff = -1;
+
+    constexpr int width = 96;
+    constexpr int height = 48;
+    constexpr int shift = 6;
+    cv::Mat left(height, width, CV_8UC1);
+    cv::Mat right(height, width, CV_8UC1, cv::Scalar(0));
+    for (int row = 0; row < height; ++row) {
+        for (int col = 0; col < width; ++col) {
+            left.at<uchar>(row, col) =
+                static_cast<uchar>((row * 11 + col * 41 + ((row * 2 + col) % 13) * 19) % 251);
+        }
+    }
+    for (int row = 0; row < height; ++row) {
+        for (int col = 0; col + shift < width; ++col) {
+            right.at<uchar>(row, col) = left.at<uchar>(row, col + shift);
+        }
+    }
+
+    sgbm_app::OpenClDeviceRequest request;
+    request.allow_cpu = true;
+    request.backend = "sad-pyramid-roi-fallback";
+    sgbm_app::OpenClSgbmMatcher matcher(parameters, request);
+    const sgbm_app::OpenClDisparityResult result = matcher.compute(left, right);
+
+    assert(result.disparity.type() == CV_16S);
+    assert(result.disparity.size() == left.size());
+    require(result.backend == "sad-pyramid-roi-fallback",
+            "pyramid ROI fallback result should report backend");
+
+    int matching_pixels = 0;
+    int valid_pixels = 0;
+    for (int row = 10; row < height - 10; ++row) {
+        for (int col = 24; col < width - 8; ++col) {
+            const short value = result.disparity.at<short>(row, col);
+            if (value > 0) {
+                ++valid_pixels;
+            }
+            if (std::abs(static_cast<int>(value) - shift * 16) <= 16) {
+                ++matching_pixels;
+            }
+        }
+    }
+    require(valid_pixels > 0, "pyramid ROI fallback backend should produce valid pixels");
+    require(matching_pixels > valid_pixels / 2,
+            "pyramid ROI fallback backend should recover the synthetic shift");
+}
+
+void testOpenClPrimeGifBackendRecoversSyntheticShiftWhenRuntimeIsAvailable() {
+    const std::vector<sgbm_app::OpenClDeviceInfo> devices = sgbm_app::listOpenClDevices();
+    if (devices.empty()) {
+        return;
+    }
+
+    sgbm_app::SgbmParameters parameters;
+    parameters.min_disparity = 0;
+    parameters.num_disparities = 16;
+    parameters.block_size = 5;
+    parameters.uniqueness_ratio = 0;
+    parameters.scale = 1.0;
+    parameters.speckle_window_size = 0;
+    parameters.speckle_range = 0;
+    parameters.disp12_max_diff = -1;
+
+    constexpr int width = 96;
+    constexpr int height = 48;
+    constexpr int shift = 6;
+    cv::Mat left(height, width, CV_8UC3);
+    cv::Mat right(height, width, CV_8UC3, cv::Scalar(0, 0, 0));
+    for (int row = 0; row < height; ++row) {
+        for (int col = 0; col < width; ++col) {
+            left.at<cv::Vec3b>(row, col) = cv::Vec3b(
+                static_cast<uchar>((row * 13 + col * 37) % 251),
+                static_cast<uchar>((row * 17 + col * 19 + 40) % 251),
+                static_cast<uchar>((row * 7 + col * 29 + ((row + col) % 9) * 21) % 251));
+        }
+    }
+    for (int row = 0; row < height; ++row) {
+        for (int col = 0; col + shift < width; ++col) {
+            right.at<cv::Vec3b>(row, col) = left.at<cv::Vec3b>(row, col + shift);
+        }
+    }
+
+    sgbm_app::OpenClDeviceRequest request;
+    request.allow_cpu = true;
+    request.backend = "prime-gif";
+    request.prime.subsample_rate = 4;
+    request.prime.postprocess = "none";
+    request.prime.output_side = "both";
+    request.prime.subpixel = true;
+    sgbm_app::OpenClSgbmMatcher matcher(parameters, request);
+    const sgbm_app::OpenClDisparityResult result = matcher.compute(left, right);
+
+    assert(result.disparity.type() == CV_16S);
+    assert(result.disparity.size() == left.size());
+    assert(result.right_disparity.type() == CV_16S);
+    assert(result.right_disparity.size() == left.size());
+    require(result.backend == "prime-gif", "PRiME GIF result should report backend");
+    require(result.filter_milliseconds >= 0.0, "PRiME GIF filter timing should be non-negative");
+
+    int matching_pixels = 0;
+    int valid_pixels = 0;
+    for (int row = 10; row < height - 10; ++row) {
+        for (int col = 24; col < width - 8; ++col) {
+            const short value = result.disparity.at<short>(row, col);
+            if (value > 0) {
+                ++valid_pixels;
+            }
+            if (std::abs(static_cast<int>(value) - shift * 16) <= 16) {
+                ++matching_pixels;
+            }
+        }
+    }
+    require(valid_pixels > 0, "PRiME GIF backend should produce valid pixels");
+    require(matching_pixels > valid_pixels / 2,
+            "PRiME GIF backend should recover the synthetic shift");
+}
+
+void testOpenClPrimeGifBackendDoesNotApplySgbmUniquenessWhenRuntimeIsAvailable() {
+    const std::vector<sgbm_app::OpenClDeviceInfo> devices = sgbm_app::listOpenClDevices();
+    if (devices.empty()) {
+        return;
+    }
+
+    sgbm_app::SgbmParameters parameters;
+    parameters.min_disparity = 0;
+    parameters.num_disparities = 16;
+    parameters.block_size = 5;
+    parameters.uniqueness_ratio = 100;
+    parameters.scale = 1.0;
+    parameters.speckle_window_size = 0;
+    parameters.speckle_range = 0;
+    parameters.disp12_max_diff = -1;
+
+    const cv::Mat left(32, 64, CV_8UC3, cv::Scalar(80, 120, 160));
+    const cv::Mat right(32, 64, CV_8UC3, cv::Scalar(80, 120, 160));
+
+    sgbm_app::OpenClDeviceRequest request;
+    request.allow_cpu = true;
+    request.backend = "prime-gif";
+    request.prime.subsample_rate = 4;
+    request.prime.postprocess = "none";
+    request.prime.output_side = "left_only";
+    request.prime.subpixel = false;
+    sgbm_app::OpenClSgbmMatcher matcher(parameters, request);
+    const sgbm_app::OpenClDisparityResult result = matcher.compute(left, right);
+
+    int valid_pixels = 0;
+    for (int row = 8; row < left.rows - 8; ++row) {
+        for (int col = 24; col < left.cols - 8; ++col) {
+            if (result.disparity.at<short>(row, col) > 0) {
+                ++valid_pixels;
+            }
+        }
+    }
+    require(valid_pixels > 0, "PRiME GIF WTA should not be cleared by SGBM uniqueness");
+}
+
 }  // namespace
 
 int main() {
@@ -1065,5 +1799,18 @@ int main() {
     testRealtimeSgbmProcessorProducesColorDisparityWithWls();
 #endif
     testRealtimeSgbmProcessorRejectsTooWideDisparitySearch();
+    testOpenClOptionsDefaultsAndValidation();
+    testOpenClOptionsReadsConfigFileAndCommandLineOverridesIt();
+    testOpenClOptionsConfigRejectsUnknownOpenClField();
+    testOpenClDeviceSelectionRequiresGpuUnlessCpuFallbackIsExplicit();
+    testOpenClMatcherProducesCv16sDisparityWhenRuntimeIsAvailable();
+    testOpenClParallelBackendMatchesNaiveBackendWhenRuntimeIsAvailable();
+    testOpenClCensusBackendRecoversSyntheticShiftWhenRuntimeIsAvailable();
+    testOpenClSgm2BackendRecoversSyntheticShiftWhenRuntimeIsAvailable();
+    testOpenClPyramidRoiBackendRecoversSyntheticShiftWhenRuntimeIsAvailable();
+    testOpenClTileBackendMatchesParallelBackendWhenRuntimeIsAvailable();
+    testOpenClPyramidRoiFallbackBackendRecoversSyntheticShiftWhenRuntimeIsAvailable();
+    testOpenClPrimeGifBackendRecoversSyntheticShiftWhenRuntimeIsAvailable();
+    testOpenClPrimeGifBackendDoesNotApplySgbmUniquenessWhenRuntimeIsAvailable();
     return 0;
 }

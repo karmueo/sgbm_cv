@@ -31,7 +31,7 @@ sgbm:
   # 最小视差。
   min_disparity: 0
   # 视差搜索范围，必须为 16 的正整数倍。
-  num_disparities: 256
+  num_disparities: 128
   # 匹配窗口大小，必须为大于等于 3 的奇数。
   block_size: 5
   # 视差小变化的平滑惩罚项；可按需删除以使用默认值。
